@@ -202,4 +202,6 @@ can catch the whole family in one clause.
 - **2026-11-26** — H0.5 is refined by 0019 (I1.3): for a source collected by
   `b3-data-collector` and archived in S3, the immutable original lives in that archive,
   not in `raw/`. Local copies are a cache in `derived/cache/`, disposable like the rest of
-  `derived/`.
+  `derived/`. The bucket keeps versioning enabled (or Object Lock), so that an overwritten
+  or deleted object can still be recovered: immutability is guaranteed by S3, not only by
+  the collector's rule.

@@ -39,8 +39,8 @@ collected and cannot be recovered: 2026-08-11, 08-20, 08-24, 08-28, 09-14, 09-16
 ### What the files contain
 
 Two probes over the derivatives files of 2026-10-13 (eve of an expiry), 10-14 (expiry of
-WINV26), 11-19 (eve of a holiday), 11-23 and 11-24. They are the evidence behind each
-decision.
+WINV26), 11-18, 11-19 (eve of a holiday), 11-23 and 11-24. They are the evidence behind
+each decision.
 
 | Finding | Evidence | Decision |
 |---|---|---|
@@ -48,9 +48,11 @@ decision.
 | The roll instrument trades under its own symbol (`WI1V26Z26`, `WI1Z26G27`), up to 58 thousand trades a day | 10-13, 10-14, 11-19 | I1.5 |
 | No outright WIN trade is off the 5-point tick | All five days | I1.6 |
 | `update_action = 2` (cancelled) occurs: one row of `WI1V26Z26` | 10-13 | I1.6 |
-| `(symbol, trade_id)` repeats: 2 rows on 10-13, 6 on 11-19 | Probe 1 | I1.6, V1 |
+| `(symbol, trade_id)` repeats only in two cases: a new–cancel pair (`WI1V26Z26` 256800, new at 11:57:50.536, cancelled at 12:45:51.948 with null brokers), and a trade number of the previous session meeting the same number in the current one | 10-13, 11-18, 11-19 | I1.6 |
 | Every WIN row is `session_type = 1` and `channel_type = 1` | All five days | I1.6 |
-| A batch at 02:29:37.971 in the 11-19 file carries one trade per WIN symbol with `trade_date` 11-18 | 11-19 | I1.7, V2 |
+| An early-morning batch (01:18:50.026 on 11-18, 02:29:37.971 on 11-19) repeats the last trade of each WIN instrument of the previous session, with the same number, price and quantity and the batch's own timestamp | 11-18, 11-19 | I1.7 |
+| Roll-instrument trades have no matching print in the outright legs at the same millisecond and quantity: 0 % on 11-18 and 11-19; 18.5 % and 5.7 % on 10-13, explained by busy clocks and one-lot trades, not by legs (a printed leg would match every trade) | 10-13, 11-18, 11-19 | I1.5 |
+| The calls execute in one millisecond with hundreds of trades: 238 to 378 trades and up to 53 thousand contracts at the front contract's first print (09:00:44–09:00:59); 140 to 560 trades at 18:31:18–18:31:28. Back contracts execute on their own, later instants (09:04:10, 18:30:00.112) | 10-13, 11-18, 11-19 | I1.9, I1.10 |
 | Continuous trading starts with prints between 09:00:00 and 09:00:57; on 11-23 the front contract's first trade is at 09:03:30 | All five days | I1.9, I1.18 |
 | Prints continue to 18:30–18:31 every day, after the 18:25 end of continuous trading: the closing call | All five days | I1.9 |
 | On its last trading day, WINV26 stops at 16:59:59.950 while WINZ26 trades to 18:31 | 10-14 | I1.9, I1.14 |
@@ -91,15 +93,17 @@ decision.
 - **I1.6 — Which trades build a bar.** A trade is used when all of these hold:
   `update_action = 0`, `session_type = 1`, `trade_date` equals the session, `timestamp` is
   not null and lies inside the session window (I1.9). A row with `update_action = 2`
-  removes itself and the trade of the same `(symbol, trade_id)`. Repeated `(symbol,
-  trade_id)` rows that are not a new–cancel pair follow V1. Prices are not checked against
+  removes itself and the trade of the same `(trade_date, symbol, trade_id)`. A trade
+  number is unique only within its session, so that triple is the key. Any other repeat of
+  the key is rejected as `duplicate_trade_id`; none was seen. Prices are not checked against
   the tick to decide anything; off-tick prices are counted (I1.18). Rejected rows are
   counted by reason, never silently dropped.
 - **I1.7 — A session is built from its own file.** Session *D* uses the file of *D* only,
   so a new session is built without reading its neighbours. Rows of the file whose
-  `trade_date` is another session (the 02:29 batch, the late-afternoon agricultural
-  trades) are counted as `other_session` in the report of the session they belong to. V2
-  decides whether they must also enter that session's bars.
+  `trade_date` is another session are counted as `other_session` and never enter the bars.
+  For WIN they are the early-morning batch, which repeats the previous session's last trade
+  per instrument, already present in that session's own file. The batch's time varies
+  (01:18, 02:29), so the rule is the date, never the clock.
 - **I1.8 — Timestamp convention (resolves P1 for intraday bars).**
   - The index is `datetime64[ms, America/Sao_Paulo]`, compatible with D0.4.
   - A bar is labelled by its **end**: bar *t* holds the trades in `[t − Δ, t)`. A decision
@@ -108,18 +112,37 @@ decision.
     Δ is 5 minutes.
   - The live feed publishes bar *t* once the clock passes *t*, with the same label; how
     late it arrives is the engine's concern (E3).
+  - **A historical bar is final; a live bar may be revised.** A historical bar shows the
+    final state of the session's file: a trade cancelled later that day is not in it,
+    although it was visible in real time until the cancellation (48 minutes in the one case
+    seen). A bar published by the live feed can be revised when a cancellation arrives
+    after it. The revision policy is defined in the live feed's work order, and E3 must
+    handle it: no consumer may assume that bar *t* is final once the clock passes *t*.
 - **I1.9 — Session window and phases.** The calendar (I1.13) gives, per product and
   session, the phases: pre-opening, opening call, continuous trading and closing call, and,
   per contract, an earlier end on its last trading day. The session window runs from the
   start of continuous trading to the end of the closing call plus two minutes, because the
   call ends at a random moment (the 18:30–18:31 prints). Bars cover the whole window with
   the same grid, so the closing-call prints land in the bar ending 18:35 and no bar carries
-  a print from after its label. A trade outside the window is rejected as `out_of_hours`.
+  a print from after its label. The opening call's execution is the contract's first print
+  of the session: for the front contract between 09:00:00 and 09:00:59, so it lands in the
+  bar ending 09:05; later when the opening is delayed or for back contracts (09:03:30,
+  09:04:10). A trade outside the window is rejected as `out_of_hours`.
 - **I1.10 — Bar fields.** `open`, `high`, `low`, `close` in index points (`float64`);
   `volume` in contracts and `trades` (`int64`); `notional_brl` = Σ price × quantity ×
-  multiplier, with the multiplier in force on the session (I1.14); `auction` (`bool`), true
-  when the bar's interval overlaps an auction phase. Open and close follow `source_row`:
-  among trades of the same millisecond, the file's order decides.
+  multiplier, with the multiplier in force on the session (I1.14); `auction` (`bool`). Open
+  and close follow `source_row`: among trades of the same millisecond, the file's order
+  decides.
+  - `auction` is true when the bar holds a call's execution, found from the prints, not
+    from the calendar's phase times, because a call ends at a random moment after its
+    nominal time:
+    - opening call: every trade at the millisecond of the contract's first print of the
+      session. The front contract's first bar of the day, ending 09:05, has
+      `auction = true`;
+    - closing call: every trade after the end of continuous trading (I1.9).
+  - A contract whose first print did not come from a call (no crossing at the opening) is
+    still marked. The quality report gives the trades and contracts of each first
+    millisecond, so such cases are visible (I1.18).
 - **I1.11 — Longer bars are computed on read.** Any multiple of 5 minutes (10, 15, 30, 60)
   is built from the 5-minute bars on the same clock grid: first open, highest high, lowest
   low, last close, summed volume, trades and notional, `auction` if any part had it.
@@ -139,6 +162,16 @@ decision.
   `covered` separates "nothing traded" from "no data". It comes from the coverage table
   (I1.13). In the wide `Panel`, `NaN` in `volume` keeps the same meaning as in the prices:
   not observable.
+
+  A third mask, `verified`, holds per session and contract, whatever the values:
+  - true when that day's reconciliation against `ConsolidatedTradesDerivatives` passed
+    (I1.18);
+  - false when it is not possible (sessions before 2026-06-29, or the report missing for
+    the day) or when it failed.
+
+  The reason is kept in the manifest (I1.16). Together with the registry's `source`
+  (`rule` before 2026-06-29, I1.14), it keeps the difference in confidence in the data:
+  BACKTEST can validate with and without the sessions that were not verified.
 
 ### Reference data
 
@@ -196,23 +229,30 @@ decision.
     product and session, written atomically.
   - `curated/b3/futures_bars_5m/manifest.parquet`: per session, the source file's
     provenance (I1.2), the build version, rows read, rows used, rejections by reason,
-    bars written.
+    bars written, and per contract the reconciliation result and its reason (I1.18).
   - `ibexquant data build futures-bars --product WIN` builds the sessions that have no
     file, or whose source SHA-256 changed. Building a session twice from the same source
     gives the same bars.
 - **I1.17 — Access.** A base class `IntradayDataset` holds what every instrument type
   shares: `instruments()`, `bars(symbols, start, end, frequency)`, `panel(symbols, start,
-  end, frequency, warmup)` and `calendar`. `warmup` counts bars, as in H6.4.
+  end, frequency, warmup)` and `calendar`. `warmup` counts bars, as in H6.4. `bars` and
+  `panel` carry the masks `listed`, `covered` and `verified` (I1.12).
   `FuturesDataset(IntradayDataset)` adds `contracts(product)`, `continuous(product, start,
-  end, frequency, roll, adjustment, anchor)` and `rolls(product, start, end, roll)`.
+  end, frequency, roll, adjustment, anchor)` and `rolls(product, start, end, roll)`. The
+  continuous series carries the masks of the contract in use at each bar.
   Intraday equities and options become sibling classes in their own work orders.
 - **I1.18 — Validation and reports.** `ibexquant data audit futures --product WIN` prints
   and writes:
   - coverage: first and last session, sessions missing with the reason;
   - quality per session: rejections by reason, off-tick prices, late opens and early
     closes against the calendar, intervals without trades in the front contract;
+  - quality per session also gives, per contract, the trades and contracts of its first
+    millisecond (the opening call's execution, I1.10);
   - reconciliation, from 2026-06-29: open, high, low, last price, volume and number of
     trades of the day, rebuilt from the bars, against `ConsolidatedTradesDerivatives`.
+    A contract's day passes when every field the report publishes among these matches
+    exactly; any difference sets `verified` false with the field and both values as the
+    reason (I1.12). A contract without trades passes when the report has none for it.
     The settlement price is shown, not compared: it is computed by B3 from a window at
     the end of the session, not taken from the last trade.
 
@@ -220,16 +260,10 @@ decision.
 
 Each result is recorded as an amendment before the code depends on it.
 
-- **V1 — Repeated trade numbers.** What the repeated `(symbol, trade_id)` rows are. Until
-  then, identical rows (apart from `source_row`) count once; different rows with the same
-  number are all rejected as `duplicate_trade_id`.
-- **V2 — The 02:29 batch.** Whether those trades already appear in the previous session's
-  file. If they do, they are republications and stay out of the bars. If they don't, they
-  are missing trades of that session, and the build of *D* must also read the file of
-  *D* + 1.
-- **V3 — Roll legs.** Whether each roll-instrument trade also prints in the two outright
-  contracts, at the same millisecond and quantity. If it does, those prints are not
-  market trades at that moment and must be identified before they enter the bars.
+- **V1 to V3, resolved by the second probe.** Repeated trade numbers (I1.6), the
+  early-morning batch (I1.7) and roll legs (I1.5). The daily reconciliation checks V3
+  again: if the official volume of an outright contract exceeds the rebuilt one on days
+  with roll trading, B3 counts legs that the file does not carry.
 - **V4 — Roll timing.** The volume crossover of every expiry in the coverage (June,
   August, October, December 2026), measured on the bars, confirms `sessions_before = 0`
   or changes the default.
@@ -266,6 +300,7 @@ Each result is recorded as an amendment before the code depends on it.
   16 GB for the current coverage; the curated bars stay in the megabytes.
 - `ibexquant-data-config` gains the calendar, specification and coverage tables, each
   row with its source.
-- P1 is resolved for bars built from history; E3 uses I1.8 for the live feed.
+- P1 is resolved for bars built from history; E3 uses I1.8 for the live feed and must
+  handle revised live bars.
 - Volume and dollar bars, other futures, intraday equities, options and the live feed
   handler are later work orders on top of I1.1–I1.17.
