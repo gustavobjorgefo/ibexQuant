@@ -49,7 +49,7 @@ does, but *why it is not done differently*.
 | 0015 | [Point-in-time universe](0015-point-in-time-universe.md) | Accepted | H5 |
 | 0016 | [Dataset API](0016-dataset-api.md) | Accepted | H6 |
 | 0017 | [Backtest engines, walk-forward schedule and the vectorized engine](0017-backtest-engines-and-walk-forward.md) | Accepted | B1 |
-| 0019 | [Intraday futures bars from B3 trades](0019-intraday-futures-bars.md) | Proposed | I1 |
+| 0019 | [Intraday futures bars from B3 trades](0019-intraday-futures-bars.md) | Accepted | I1 |
 
 ## Pending items
 
@@ -110,7 +110,7 @@ build per instrument type, on a shared calendar, bar builder and dataset base.
 
 | Phase | Scope                                                                      | Status      |
 |-------|----------------------------------------------------------------------------|-------------|
-| I1    | WIN: 5-minute bars, intraday calendar, contract registry, continuous series | Proposed    |
+| I1    | WIN: 5-minute bars, intraday calendar, contract registry, continuous series | In progress |
 
 ### Backtest engines
 

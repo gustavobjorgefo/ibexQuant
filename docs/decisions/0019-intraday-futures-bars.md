@@ -1,7 +1,7 @@
 # 0019 — Intraday futures bars from B3 trades
 
-- Status: Proposed
-- Date: 2026-11-26
+- Status: Accepted
+- Date: 2026-11-28
 - Phase: I1
 - Work order: WO-0004
 - Amends: 0010 (H0.5, see the Amendments section there)
@@ -44,20 +44,20 @@ each decision.
 
 | Finding | Evidence | Decision |
 |---|---|---|
-| WIN is about 85 % of the rows: 6.3 to 8.1 million trades a day; a WIN-only Parquet is 52 to 70 MB per session | All five days | I1.4 |
+| WIN is about 85 % of the rows: 6.3 to 8.1 million trades a day; a WIN-only Parquet is 52 to 70 MB per session | 10-13, 10-14, 11-19, 11-23, 11-24 | I1.4 |
 | The roll instrument trades under its own symbol (`WI1V26Z26`, `WI1Z26G27`), up to 58 thousand trades a day | 10-13, 10-14, 11-19 | I1.5 |
-| No outright WIN trade is off the 5-point tick | All five days | I1.6 |
+| No outright WIN trade is off the 5-point tick | 10-13, 10-14, 11-19, 11-23, 11-24 | I1.6 |
 | `update_action = 2` (cancelled) occurs: one row of `WI1V26Z26` | 10-13 | I1.6 |
 | `(symbol, trade_id)` repeats only in two cases: a new–cancel pair (`WI1V26Z26` 256800, new at 11:57:50.536, cancelled at 12:45:51.948 with null brokers), and a trade number of the previous session meeting the same number in the current one | 10-13, 11-18, 11-19 | I1.6 |
-| Every WIN row is `session_type = 1` and `channel_type = 1` | All five days | I1.6 |
+| Every WIN row is `session_type = 1` and `channel_type = 1` | 10-13, 10-14, 11-19, 11-23, 11-24 | I1.6 |
 | An early-morning batch (01:18:50.026 on 11-18, 02:29:37.971 on 11-19) repeats the last trade of each WIN instrument of the previous session, with the same number, price and quantity and the batch's own timestamp | 11-18, 11-19 | I1.7 |
 | Roll-instrument trades have no matching print in the outright legs at the same millisecond and quantity: 0 % on 11-18 and 11-19; 18.5 % and 5.7 % on 10-13, explained by busy clocks and one-lot trades, not by legs (a printed leg would match every trade) | 10-13, 11-18, 11-19 | I1.5 |
 | The calls execute in one millisecond with hundreds of trades: 238 to 378 trades and up to 53 thousand contracts at the front contract's first print (09:00:44–09:00:59); 140 to 560 trades at 18:31:18–18:31:28. Back contracts execute on their own, later instants (09:04:10, 18:30:00.112) | 10-13, 11-18, 11-19 | I1.9, I1.10 |
-| Continuous trading starts with prints between 09:00:00 and 09:00:57; on 11-23 the front contract's first trade is at 09:03:30 | All five days | I1.9, I1.18 |
-| Prints continue to 18:30–18:31 every day, after the 18:25 end of continuous trading: the closing call | All five days | I1.9 |
+| Continuous trading starts with prints between 09:00:00 and 09:00:57; on 11-23 the front contract's first trade is at 09:03:30 | 10-13, 10-14, 11-19, 11-23, 11-24 | I1.9, I1.18 |
+| Prints continue to 18:30–18:31 every day, after the 18:25 end of continuous trading: the closing call | 10-13, 10-14, 11-19, 11-23, 11-24 | I1.9 |
 | On its last trading day, WINV26 stops at 16:59:59.950 while WINZ26 trades to 18:31 | 10-14 | I1.9, I1.14 |
 | Liquidity moves on the last trading day itself: WINV26 20.1 M contracts vs WINZ26 0.65 M on 10-13; WINZ26 20.0 M vs WINV26 2.4 M on 10-14 | 10-13, 10-14 | I1.15, V4 |
-| No null timestamp in any WIN row | All five days | I1.6 |
+| No null timestamp in any WIN row | 10-13, 10-14, 11-19, 11-23, 11-24 | I1.6 |
 
 ## Decision
 
