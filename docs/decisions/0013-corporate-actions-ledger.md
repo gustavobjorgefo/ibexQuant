@@ -259,7 +259,7 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   ex-date, type and source), `accepted` (ex-sessions that need no event).
   Every entry has a note. A rejection or accepted ex-session that matches
   nothing stops the build, so the file never carries stale decisions.
-- **H3.12 — Command line.**
+- **H3.12 — Command line** (`review jumps`: amendment of 2026-12-02).
   - `ibexquant data build corporate-actions [--no-overrides]` builds the
     tables and prints the summary;
   - `ibexquant data review events [--status STATUS ...] [--yaml]` prints
@@ -341,10 +341,22 @@ jump's session, and every jump of the securities named in WO-0005. The others st
 `unexplained_jump` and are accepted as a block. The list is kept in the private
 configuration with `security_id`, ticker, session, ratio, sessions without trades before
 the jump, index membership, and a mark on the jumps that follow at least 63 sessions
-without trades (candidates for a break, 0012).
+without trades (candidates for a break, 0012). WO-0005's delivery report says where the
+list is, gives its counts, and maps every security named in P13 (0016) to the case-by-case
+review or to the block.
 
 The block acceptance holds for studies whose universe is `IBOV` or `IBXX` members from
-2018 on, with a warmup of at most 252 sessions. A jump matters to such a study only if its
-security is a member within the warmup that follows the jump; the review checks that no
-accepted jump is followed by membership within 252 sessions. A study with an earlier
-start, a longer warmup or another universe runs the check again before using the base.
+2018-01-01 on, with a warmup of at most 252 sessions. A jump reaches such a study when its
+security is a member of one of the indices on a session on or after 2018-01-01 within the
+252 sessions that follow the jump: a feature computed on that session reads the jump. No
+jump of the block may reach the study; one that does moves to the case-by-case review. A
+study with an earlier start, a longer warmup or another universe runs the check again
+before using the base.
+
+**H3.12 — The check is a command.** `ibexquant data review jumps [--index INDEX ...]
+[--start DATE] [--warmup SESSIONS] [--csv PATH]` lists every `unexplained_jump` with the
+sessions without trades before it, the break-candidate mark, membership of the indices on
+the jump, and whether and when it reaches a study of those indices from `--start` with that
+warmup (defaults: `IBOV` and `IBXX`, 2018-01-01, 252 sessions). It calls
+`ibexQuant.data.quality.review_jumps(dataset, indices, start, warmup)`, which
+returns the same table. WO-0005's delivery report gives the result for the defaults.
