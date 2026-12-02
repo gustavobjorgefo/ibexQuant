@@ -1,6 +1,6 @@
 # 0013 — Corporate actions ledger
 
-- Status: Accepted
+- Status: Accepted; amendment of 2026-12-02 Proposed (WO-0005)
 - Date: 2026-11-14
 - Phase: H3
 
@@ -148,7 +148,9 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   - `unexplained` — no event matches and `r` is within [0.7, 1.4]: a small
     event the sources do not describe (a dividend of a delisted issuer, a
     subscription). Not adjusted, counted per year in the summary;
-  - `accepted` — reviewed and marked in the overrides as needing no event.
+  - `accepted` — reviewed and marked in the overrides as needing no event;
+  - `conflict` — share events of opposite direction (amendment of
+    2026-12-02).
 
 ### Between securities
 
@@ -175,7 +177,8 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   of one ISIN, ex-date and type are matched one to one by amount, within
   0.5% for cash and 1% for share ratios; the higher-priority source wins and
   the others are kept as confirmations. Amounts that differ beyond the
-  tolerance are written to the conflicts table with both values, and the
+  tolerance are written to the conflicts table with both values (opposite
+  directions: amendment of 2026-12-02), and the
   higher-priority one is used. `b3_listed` snapshots are merged by keeping
   every event ever seen; an event whose amount changed between snapshots
   keeps the latest amount, and the change is reported.
@@ -301,3 +304,47 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   rule (H2.4, rule 3) does not consider them. The build reports CD
   ex-sessions that start a new ISIN, so a missed unit rename shows up here;
   a change to H2 is a separate record.
+
+## Amendments
+
+### 2026-12-02 — Conflicting directions and the P13 review (Proposed, WO-0005)
+
+**H3.8 — Share events of opposite direction are a conflict.** H3.8 matched events of one
+type; two events of different types were both applied. In 2009 an OGX split appeared as a
+`SPLIT` in one reference form and as a `REVERSE_SPLIT` in another, both with ratio 100, and
+the build applied both (0016). Now, when the same-asset share events of one ISIN on one
+ex-session (`SPLIT`, `STOCK_BONUS`, `REVERSE_SPLIT`) include a `share_ratio` above 1 and
+one below 1:
+
+- none of them is applied;
+- the ex-session gets the status `conflict` (H3.6), counted in the summary;
+- each event is written to the conflicts table with `reason = opposite_direction`.
+
+A `rejections:` entry (H3.11) on the wrong event resolves it, and the remaining events
+apply as usual. A missing event shows up as a jump someone sees; an event applied twice is
+silent, so the build applies neither. Spin-offs, exchanges and conversions relate two
+ISINs (H3.7) and are outside this rule.
+
+**H3.9 — Conflicts table.** `corporate_action_conflicts.parquet` gains `reason`: `amount`
+(the disagreement between sources of H3.8) or `opposite_direction`.
+
+**H3.6 — How a reviewed jump closes.** Each reviewed `unexplained_jump` ends with one of:
+
+- an event in `corporate_actions.yaml`, with a note;
+- an `accepted` entry, with the reason;
+- a break in `ticker_links.yaml` (0012, amendment of 2026-12-02): the session becomes the
+  first of a new life and leaves the skeleton of the old one.
+
+**Scope of the review (P13).** Reviewed case by case: every `unexplained_jump` of a
+security that is an `IBOV` or `IBXX` member on the session before the jump or on the
+jump's session, and every jump of the securities named in WO-0005. The others stay
+`unexplained_jump` and are accepted as a block. The list is kept in the private
+configuration with `security_id`, ticker, session, ratio, sessions without trades before
+the jump, index membership, and a mark on the jumps that follow at least 63 sessions
+without trades (candidates for a break, 0012).
+
+The block acceptance holds for studies whose universe is `IBOV` or `IBXX` members from
+2018 on, with a warmup of at most 252 sessions. A jump matters to such a study only if its
+security is a member within the warmup that follows the jump; the review checks that no
+accepted jump is followed by membership within 252 sessions. A study with an earlier
+start, a longer warmup or another universe runs the check again before using the base.

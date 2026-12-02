@@ -1,6 +1,6 @@
 # 0016 — Dataset API
 
-- Status: Accepted
+- Status: Accepted; amendment of 2026-12-02 Proposed (WO-0005)
 - Date: 2026-11-16
 - Phase: H6
 
@@ -59,7 +59,7 @@ panel = ds.panel(
 
 The `Panel`'s symbols are `security_id` values. Features, models and the mask never depend
 on a name; a rename inside the window does not split a series, and a reused ticker never
-joins two companies.
+joins two companies. The identifier is opaque (amendment of 2026-12-02).
 
 Tickers are read from the master when a person or an order needs them:
 
@@ -202,4 +202,31 @@ is the sketch the walk-forward schedule will formalize.
   still kept raw are reviewed (1997–2000: WHM3, USI4, ELE6, TMGR6, TERJ4, LIPR3, INEP4,
   CESP3/4, TEPR4; DROG3 2007-06-14, ELPL4 2010-12-21, PCAR4 2011-04-01, ENEV3 2015-09-08;
   BRDT3 2017-12-15 is a relisting, not an event). Resolve in: before the daily engine's first
-  study.
+  study. Taken up by WO-0005 (amendment of 2026-12-02).
+
+## Amendments
+
+### 2026-12-02 — The `security_id` is opaque; breaks move sessions (Proposed, WO-0005)
+
+**H6.2 — Form of the identifier.** A `security_id` is one of:
+
+- the founding ISIN of the security (`BRPETRACNPR6`);
+- a code from before 1995-05-15, when the field held an internal code (`USIMACPN`);
+- `<ISIN>@<YYYYMMDD>`, a life of an ISIN started by a reviewed break (0012, amendment of
+  2026-12-02), such as `BRBRDTACNOR1@20171215`.
+
+Consumers treat it as an opaque key. The issuer, the class or the ISIN are never read from
+it: the ISINs and tickers of a security come from `ds.ticker_history` and the master.
+
+**Notice to consumers.** A break moves sessions from one `security_id` to another, and a
+link can still change a founding ISIN (0012, H2.11). Anything that keeps identifiers
+across builds (saved panels, trial records, positions) checks the `identifier_changes` of
+`security_master.json`. WO-0005's delivery report lists the identifiers that lost or gained
+sessions.
+
+**0015 is not amended.** Index compositions resolve tickers to securities by date, so a
+member after a break resolves to the new life; exits (H5.8) come from the spans, so the old
+life ends on its last session like any security that stops trading.
+
+**P13.** Resolved by WO-0005: the conflict rule and the review are in 0013, the break in
+0012 (amendments of 2026-12-02).
