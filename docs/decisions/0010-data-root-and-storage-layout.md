@@ -199,3 +199,9 @@ can catch the whole family in one clause.
   by 0011 (H1.2): a closed year's raw file is immutable, while the current
   year's is replaced on each refresh, with the manifest recording which
   download built the curated data.
+- **2026-11-26** — H0.5 is refined by 0019 (I1.3): for a source collected by
+  `b3-data-collector` and archived in S3, the immutable original lives in that archive,
+  not in `raw/`. Local copies are a cache in `derived/cache/`, disposable like the rest of
+  `derived/`. The bucket keeps versioning enabled (or Object Lock), so that an overwritten
+  or deleted object can still be recovered: immutability is guaranteed by S3, not only by
+  the collector's rule.
