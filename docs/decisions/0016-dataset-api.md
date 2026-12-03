@@ -1,6 +1,6 @@
 # 0016 — Dataset API
 
-- Status: Accepted; amendment of 2026-12-02 Proposed (WO-0005)
+- Status: Accepted; amendment of 2026-12-02 accepted on 2026-12-03 (WO-0005)
 - Date: 2026-11-16
 - Phase: H6
 
@@ -206,7 +206,7 @@ is the sketch the walk-forward schedule will formalize.
 
 ## Amendments
 
-### 2026-12-02 — The `security_id` is opaque; breaks move sessions (Proposed, WO-0005)
+### 2026-12-02 — The `security_id` is opaque; breaks move sessions (Accepted 2026-12-03, WO-0005)
 
 **H6.2 — Form of the identifier.** A `security_id` is one of:
 

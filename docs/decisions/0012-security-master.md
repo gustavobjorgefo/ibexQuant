@@ -1,6 +1,6 @@
 # 0012 — Security master
 
-- Status: Accepted; amendment of 2026-12-02 Proposed (WO-0005)
+- Status: Accepted; amendment of 2026-12-02 accepted on 2026-12-03 (WO-0005)
 - Date: 2026-11-10
 - Phase: H2
 
@@ -244,7 +244,7 @@ registration forms (FCA) from 2010 to 2026.
 
 ## Amendments
 
-### 2026-12-02 — Breaks: a reused ISIN starts a new security (Proposed, WO-0005, P13)
+### 2026-12-02 — Breaks: a reused ISIN starts a new security (Accepted 2026-12-03, WO-0005, P13)
 
 Rule 1 of H2.4 assumed that an ISIN names one security for its whole life. B3 sometimes
 gives a dormant ISIN to a new listing, and rule 1 then joins two securities that never

@@ -43,11 +43,11 @@ does, but *why it is not done differently*.
 | 0009 | [Performance analytics](0009-performance-analytics.md)    | Accepted | —     |
 | 0010 | [Data root and storage layout](0010-data-root-and-storage-layout.md) | Accepted | H0 |
 | 0011 | [COTAHIST ingestion](0011-cotahist-ingestion.md) | Accepted | H1 |
-| 0012 | [Security master](0012-security-master.md) | Accepted; amendment Proposed | H2 |
-| 0013 | [Corporate actions ledger](0013-corporate-actions-ledger.md) | Accepted; amendment Proposed | H3 |
+| 0012 | [Security master](0012-security-master.md) | Accepted | H2 |
+| 0013 | [Corporate actions ledger](0013-corporate-actions-ledger.md) | Accepted | H3 |
 | 0014 | [Anchored price adjustment](0014-anchored-adjustment.md) | Accepted | H4 |
 | 0015 | [Point-in-time universe](0015-point-in-time-universe.md) | Accepted | H5 |
-| 0016 | [Dataset API](0016-dataset-api.md) | Accepted; amendment Proposed | H6 |
+| 0016 | [Dataset API](0016-dataset-api.md) | Accepted | H6 |
 | 0017 | [Backtest engines, walk-forward schedule and the vectorized engine](0017-backtest-engines-and-walk-forward.md) | Accepted | B1 |
 
 ## Pending items

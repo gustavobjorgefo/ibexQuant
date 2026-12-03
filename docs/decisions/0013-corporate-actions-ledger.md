@@ -1,6 +1,6 @@
 # 0013 — Corporate actions ledger
 
-- Status: Accepted; amendment of 2026-12-02 Proposed (WO-0005)
+- Status: Accepted; amendment of 2026-12-02 accepted on 2026-12-03 (WO-0005)
 - Date: 2026-11-14
 - Phase: H3
 
@@ -307,7 +307,7 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
 
 ## Amendments
 
-### 2026-12-02 — Conflicting directions and the P13 review (Proposed, WO-0005)
+### 2026-12-02 — Conflicting directions and the P13 review (Accepted 2026-12-03, WO-0005)
 
 **H3.8 — Share events of opposite direction are a conflict.** H3.8 matched events of one
 type; two events of different types were both applied. In 2009 an OGX split appeared as a
