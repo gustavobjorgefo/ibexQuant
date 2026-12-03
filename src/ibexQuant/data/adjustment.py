@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -148,8 +148,9 @@ class FactorSummary:
         Events that never take a factor, by type: terminal conversions and
         exchanges, redemptions, ``OTHER`` (H4.2).
     unexplained : dict[str, int]
-        Ex-sessions of the ledger with no event, by status: their raw move
-        stays in adjusted series.
+        Ex-sessions of the ledger with no event applied (unexplained, or a
+        conflict of share events), by status: their raw move stays in
+        adjusted series.
     ledger : dict[str, str]
         SHA-256 of the ledger files the factors were built from.
     built_at : str
@@ -189,14 +190,19 @@ def build_adjustment_factors(store: DataStore) -> FactorSummary:
         If the security master was never built.
     """
     events, ex = read_ledger(store)
-    master = SecurityMaster.load(store).table
-    security_of = dict(zip(master["isin"], master["security_id"], strict=True))
+    security_of = SecurityMaster.load(store).security_ids
     spin_offs = events[events["event_type"] == EventType.SPIN_OFF]
     targets = _target_closes(store, spin_offs)
 
     factors, rejected, ignored = compute_factors(events, ex, security_of, targets)
     unexplained = ex[
-        ex["status"].isin([ExSessionStatus.UNEXPLAINED, ExSessionStatus.UNEXPLAINED_JUMP])
+        ex["status"].isin(
+            [
+                ExSessionStatus.UNEXPLAINED,
+                ExSessionStatus.UNEXPLAINED_JUMP,
+                ExSessionStatus.CONFLICT,
+            ]
+        )
     ]
     summary = FactorSummary(
         factors=len(factors),
@@ -213,7 +219,7 @@ def build_adjustment_factors(store: DataStore) -> FactorSummary:
 def compute_factors(
     events: pd.DataFrame,
     ex: pd.DataFrame,
-    security_of: dict[str, str],
+    security_of: Mapping[str, str] | Callable[[pd.Series, pd.Series], pd.Series],
     target_closes: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, int]]:
     """
@@ -225,8 +231,10 @@ def compute_factors(
         Ledger events (``corporate_actions.parquet``).
     ex : pandas.DataFrame
         Ledger ex-sessions (``ex_sessions.parquet``), for ``previous_close``.
-    security_of : dict[str, str]
-        ISIN to ``security_id``, from the security master.
+    security_of : Mapping[str, str] or callable
+        ISIN to ``security_id``: a mapping, or a function of ISINs and
+        sessions such as :meth:`SecurityMaster.security_ids`, which knows the
+        lives of a reused ISIN (ADR 0012, rule 0).
     target_closes : pandas.DataFrame
         ``isin``, ``session_date``, ``close`` of spin-off targets, and
         ``earliest_ex``: the earliest ex-session that may take this close,
@@ -240,9 +248,13 @@ def compute_factors(
     """
     placed = events[events["status"].isin(APPLIED_STATUSES) & events["ex_session"].notna()].copy()
     kind = placed["event_type"].astype(str)
-    chained = kind.isin(CHAIN_TYPES) & (
-        placed["target_isin"].map(security_of) == placed["security_id"]
+    targets = (
+        security_of(placed["target_isin"], placed["ex_session"])
+        if callable(security_of)
+        else placed["target_isin"].map(security_of)
     )
+    same = (targets.astype(object) == placed["security_id"].astype(object)).astype(bool)
+    chained = kind.isin(CHAIN_TYPES) & same
     applied = kind.isin(PAID_TYPES | SHARE_TYPES | {EventType.SPIN_OFF, EventType.SUBSCRIPTION})
     ignored = _counts(kind[~(applied | chained)])
     placed = placed[applied | chained]

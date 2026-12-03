@@ -18,6 +18,7 @@ from ibexQuant.data.reference.corporate_action_overrides import (
     load_action_overrides,
 )
 from ibexQuant.data.reference.corporate_actions import (
+    CONFLICT_COLUMNS,
     CONFLICTS_FILE,
     EVENT_COLUMNS,
     EVENTS_FILE,
@@ -83,9 +84,9 @@ def test_ex_sessions_get_a_status(built: DataStore) -> None:
 
 def test_lower_sources_that_disagree_are_conflicts(built: DataStore) -> None:
     conflicts = table(built, CONFLICTS_FILE)
-    assert conflicts[["source", "amount", "kept_source", "kept_amounts"]].values.tolist() == [
-        ["b3_credited", 0.7, "b3_listed", "0.5"]
-    ]
+    assert list(conflicts.columns) == list(CONFLICT_COLUMNS)
+    rows = conflicts[["reason", "source", "amount", "kept_source", "kept_amounts"]]
+    assert rows.values.tolist() == [["amount", "b3_credited", 0.7, "b3_listed", "0.5"]]
 
 
 def test_unresolved_rows_and_the_summary_are_reported(built: DataStore) -> None:
@@ -200,6 +201,71 @@ def test_overrides_that_match_nothing_are_errors(
     store: DataStore, tmp_path: Path, body: str, message: str
 ) -> None:
     with pytest.raises(LedgerBuildError, match=message):
+        build_corporate_actions(store, overrides(tmp_path, body))
+
+
+# --- Share events of opposite direction (H3.8, amendment of 2026-12-02) ---
+
+OPPOSITE = f"""\
+events:
+  - {{isin: {PETR}, last_cum_date: 2024-04-25, type: REVERSE_SPLIT, share_ratio: 0.5,
+     note: "the same event read the other way"}}
+"""
+
+
+def test_opposite_share_events_are_a_conflict_and_none_applies(
+    store: DataStore, tmp_path: Path
+) -> None:
+    summary = build_corporate_actions(store, overrides(tmp_path, OPPOSITE))
+    ex = table(store, EX_SESSIONS_FILE).set_index("session_date")
+    assert ex.loc[DAY("2024-04-26"), "status"] == "conflict"
+    events = table(store, EVENTS_FILE)
+    on_session = events[events["ex_session"] == DAY("2024-04-26")]
+    assert sorted(on_session[["event_type", "status"]].values.tolist()) == [
+        ["REVERSE_SPLIT", "review"],
+        ["SPLIT", "review"],
+    ]
+    conflicts = table(store, CONFLICTS_FILE)
+    opposed = conflicts[conflicts["reason"] == "opposite_direction"]
+    assert sorted(opposed[["event_type", "source", "amount"]].values.tolist()) == [
+        ["REVERSE_SPLIT", "manual", 0.5],
+        ["SPLIT", "b3_listed", 2.0],
+    ]
+    assert (opposed["anchor_date"] == DAY("2024-04-26")).all()
+    assert summary.ex_sessions["conflict"] == 1
+    assert summary.conflicts == 3
+
+
+def test_rejecting_the_wrong_event_resolves_a_conflict(store: DataStore, tmp_path: Path) -> None:
+    body = OPPOSITE + (
+        f"rejections:\n  - {{isin: {PETR}, ex_date: 2024-04-26, type: SPLIT, "
+        "source: b3_listed, note: wrong way}\n"
+    )
+    build_corporate_actions(store, overrides(tmp_path, body))
+    ex = table(store, EX_SESSIONS_FILE).set_index("session_date")
+    assert ex.loc[DAY("2024-04-26"), "status"] == "explained"
+    events = table(store, EVENTS_FILE)
+    on_session = events[events["ex_session"] == DAY("2024-04-26")]
+    assert sorted(on_session[["event_type", "status"]].values.tolist()) == [
+        ["REVERSE_SPLIT", "confirmed"],
+        ["SPLIT", "rejected"],
+    ]
+    assert set(table(store, CONFLICTS_FILE)["reason"]) == {"amount"}
+
+
+def test_share_events_of_one_direction_are_no_conflict(store: DataStore, tmp_path: Path) -> None:
+    body = (
+        f"events:\n  - {{isin: {PETR}, last_cum_date: 2024-04-25, type: STOCK_BONUS, "
+        "share_ratio: 1.1, note: bonus}\n"
+    )
+    build_corporate_actions(store, overrides(tmp_path, body))
+    ex = table(store, EX_SESSIONS_FILE).set_index("session_date")
+    assert ex.loc[DAY("2024-04-26"), "status"] == "explained"
+
+
+def test_accepting_a_conflict_is_an_error(store: DataStore, tmp_path: Path) -> None:
+    body = OPPOSITE + f"accepted:\n  - {{isin: {PETR}, session: 2024-04-26, note: x}}\n"
+    with pytest.raises(LedgerBuildError, match="reject the wrong event"):
         build_corporate_actions(store, overrides(tmp_path, body))
 
 

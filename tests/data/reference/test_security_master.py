@@ -33,7 +33,11 @@ from support.reference import (
 
 from ibexQuant.data.ingestion.b3 import build_bars_daily
 from ibexQuant.data.reference import (
+    BreakReport,
+    BuildSummary,
+    IdentifierChanges,
     LinkOverrides,
+    MovedSessions,
     SecurityMaster,
     SecurityMasterBuildError,
     SecurityMasterNotBuiltError,
@@ -434,6 +438,7 @@ def test_master_columns_and_types(store: DataStore) -> None:
         "security_id",
         "ticker",
         "isin",
+        "life",
         "market_type",
         "first_session",
         "last_session",
@@ -456,8 +461,10 @@ def test_summary_counts_and_inputs(store: DataStore) -> None:
     assert summary.inputs["cvm/fca/fca_cia_aberta_2024.zip"] is not None
 
     document = json.loads(store.curated("b3", "security_master.json").read_text("utf-8"))
-    assert document["schema_version"] == 1
+    assert document["schema_version"] == 2
     assert document["securities"] == summary.securities
+    assert document["identifier_changes"] == {"spans": 0, "moved": []}
+    assert (document["breaks"], document["overrides_on_broken_isins"]) == ([], [])
 
 
 def test_override_file_hash_is_recorded(store: DataStore, tmp_path: Path) -> None:
@@ -468,21 +475,183 @@ def test_override_file_hash_is_recorded(store: DataStore, tmp_path: Path) -> Non
 
 def test_rebuilding_reports_identifier_changes(store: DataStore, tmp_path: Path) -> None:
     first = build_security_master(store, LinkOverrides.none())
-    assert first.identifier_changes == 0
+    assert first.identifier_changes == IdentifierChanges(spans=0, moved=[])
 
     unchanged = build_security_master(store, LinkOverrides.none())
-    assert unchanged.identifier_changes == 0
+    assert unchanged.identifier_changes == IdentifierChanges(spans=0, moved=[])
 
     folder = tmp_path / "overrides"
     write_links(folder, links=[(TIMP, TIMS)])
     changed = build_security_master(store, load_link_overrides(folder))
-    assert changed.identifier_changes == 1  # TIMS3 now carries TIMP's identifier
+    # TIMS3 now carries TIMP's identifier: one span, its three sessions.
+    assert changed.identifier_changes == IdentifierChanges(
+        spans=1, moved=[MovedSessions(TIMS, TIMP, "2024-01-05", "2024-01-09", 3)]
+    )
 
 
 def test_build_without_bars(tmp_path: Path) -> None:
     store = DataStore.initialize(tmp_path / "ibex-data")
     with pytest.raises(SecurityMasterNotBuiltError, match="ingest cotahist"):
         build_security_master(store, LinkOverrides.none())
+
+
+# --- Rule 0: breaks (amendment of 2026-12-02) ---
+
+DAYS = (
+    "20240102", "20240103", "20240104", "20240105", "20240108",
+    "20240109", "20240110", "20240111", "20240112", "20240115",
+)  # fmt: skip
+OLD_PN, PNB = isin("ELPL", "ACNPR"), isin("ELPL", "ACNPB")
+NEW_LIFE = f"{OLD_PN}@20240111"
+
+
+def dormant_market(tmp_path: Path) -> DataStore:
+    """
+    The ELPL4 case in ten sessions.
+
+    The PN trades 3 sessions at 0.10, stays silent 4, and comes back on the same ISIN at
+    30.0; its odd lot trades on each side. The PNB trades the first 7 sessions.
+    """
+    pn = [*DAYS[:3], *DAYS[7:]]
+    return market(
+        tmp_path,
+        [
+            *[
+                detail(session=d, ticker="ELPL4", isin=OLD_PN, open_=0.1, close=0.1)
+                for d in pn[:3]
+            ],
+            *[
+                detail(session=d, ticker="ELPL4", isin=OLD_PN, open_=30.0, close=30.0)
+                for d in pn[3:]
+            ],
+            detail(session=DAYS[1], ticker="ELPL4F", isin=OLD_PN, market="020", bdi="96"),
+            detail(session=DAYS[8], ticker="ELPL4F", isin=OLD_PN, market="020", bdi="96"),
+            *[detail(session=d, ticker="ELPL6", isin=PNB, close=30.0) for d in DAYS[:7]],
+        ],
+    )
+
+
+def build_with(store: DataStore, tmp_path: Path, yaml: str) -> BuildSummary:
+    folder = tmp_path / "overrides"
+    folder.mkdir(exist_ok=True)
+    (folder / "ticker_links.yaml").write_text("version: 1\n" + yaml, encoding="utf-8")
+    return build_security_master(store, load_link_overrides(folder))
+
+
+BREAK = f"breaks:\n  - {{isin: {OLD_PN}, start: 2024-01-11, note: dormant PN reused}}\n"
+
+
+def test_a_break_cuts_every_span_of_the_isin(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    build_with(store, tmp_path, BREAK)
+    table = SecurityMaster.load(store).table
+    rows = table[table["isin"] == OLD_PN].sort_values(["first_session", "market_type"])
+    assert rows[["ticker", "life", "security_id", "sessions"]].values.tolist() == [
+        ["ELPL4", OLD_PN, OLD_PN, 3],
+        ["ELPL4F", OLD_PN, OLD_PN, 1],
+        ["ELPL4", NEW_LIFE, NEW_LIFE, 3],
+        ["ELPL4F", NEW_LIFE, NEW_LIFE, 1],
+    ]
+    new_life = rows[rows["life"] == NEW_LIFE]
+    assert new_life["link_rule"].tolist() == ["founding", "same_isin"]
+
+
+def test_tickers_resolve_to_the_life_of_the_day(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    build_with(store, tmp_path, BREAK)
+    master = SecurityMaster.load(store)
+    assert master.resolve("ELPL4", "2024-01-03") == OLD_PN
+    assert master.resolve("ELPL4", "2024-01-12") == NEW_LIFE
+    with pytest.raises(SecurityNotFoundError):
+        master.resolve("ELPL4", "2024-01-08")  # silent between the lives
+
+
+def test_a_link_to_a_new_life_gives_it_the_founding_identifier(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    summary = build_with(
+        store,
+        tmp_path,
+        BREAK + f"links:\n  - {{from: {PNB}, to: {NEW_LIFE}, note: PNB became PN}}\n",
+    )
+    master = SecurityMaster.load(store)
+    assert master.resolve("ELPL4", "2024-01-12") == PNB
+    assert master.resolve("ELPL4", "2024-01-03") == OLD_PN
+    assert summary.overrides_on_broken_isins == [f"links: {PNB} -> {NEW_LIFE}"]
+    rows = master.spans(PNB)
+    assert rows[["ticker", "link_rule"]].values.tolist()[:2] == [
+        ["ELPL6", "founding"],
+        ["ELPL4", "override"],
+    ]
+
+
+def test_the_summary_reports_each_break(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    summary = build_with(store, tmp_path, BREAK)
+    assert summary.breaks == [
+        BreakReport(OLD_PN, "2024-01-11", NEW_LIFE, "dormant PN reused", 3, 3)
+    ]
+    document = json.loads(store.curated("b3", "security_master.json").read_text("utf-8"))
+    assert document["breaks"][0]["life"] == NEW_LIFE
+
+
+def test_a_break_moves_sessions_to_a_new_identifier(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    build_security_master(store, LinkOverrides.none())
+    summary = build_with(store, tmp_path, BREAK)
+    assert summary.identifier_changes == IdentifierChanges(
+        spans=0, moved=[MovedSessions(OLD_PN, NEW_LIFE, "2024-01-11", "2024-01-15", 3)]
+    )
+
+
+def test_a_master_without_lives_is_compared_by_isin(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    build_security_master(store, LinkOverrides.none())
+    path = store.curated("b3", "security_master.parquet")
+    pd.read_parquet(path).drop(columns="life").to_parquet(path)
+    summary = build_with(store, tmp_path, BREAK)
+    assert [moved.sessions for moved in summary.identifier_changes.moved] == [3]
+
+
+def test_lives_and_identifiers_follow_the_session(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    build_with(
+        store,
+        tmp_path,
+        BREAK + f"links:\n  - {{from: {PNB}, to: {NEW_LIFE}, note: PNB became PN}}\n",
+    )
+    master = SecurityMaster.load(store)
+    isins = pd.Series([OLD_PN, OLD_PN, OLD_PN, OLD_PN, PNB, "BRNONEACNOR0"], index=list("abcdef"))
+    days = pd.Series(
+        pd.to_datetime(["2024-01-03", "2024-01-08", "2024-01-12", None, "2024-01-03", None])
+    )
+    lives = master.lives(isins, days)
+    assert lives.index.tolist() == list("abcdef")
+    assert lives.tolist()[:5] == [OLD_PN, OLD_PN, NEW_LIFE, OLD_PN, PNB]
+    assert pd.isna(lives["f"])
+    assert master.security_ids(isins, days).tolist()[:5] == [OLD_PN, OLD_PN, PNB, OLD_PN, PNB]
+
+
+def test_two_lives_of_one_isin_are_never_candidates(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    build_with(store, tmp_path, BREAK)
+    candidates = read_candidates(store)
+    assert not ((candidates["from_isin"] == OLD_PN) & (candidates["to_isin"] == NEW_LIFE)).any()
+
+
+@pytest.mark.parametrize(
+    ("start", "match"),
+    [
+        ("2024-01-08", "did not trade on 2024-01-08"),
+        ("2024-01-04", "traded on 2024-01-03, the session before"),
+        ("2024-01-02", "has no session before 2024-01-02"),
+    ],
+    ids=["silent-start", "no-silence-before", "no-earlier-life"],
+)
+def test_invalid_breaks(tmp_path: Path, start: str, match: str) -> None:
+    store = dormant_market(tmp_path)
+    yaml = f"breaks:\n  - {{isin: {OLD_PN}, start: {start}, note: x}}\n"
+    with pytest.raises(SecurityMasterBuildError, match=match):
+        build_with(store, tmp_path, yaml)
 
 
 # --- SecurityMaster queries ---
@@ -568,6 +737,11 @@ def test_load_before_building(tmp_path: Path) -> None:
 def test_master_table_requires_its_columns() -> None:
     with pytest.raises(ValueError, match="security_id"):
         SecurityMaster(pd.DataFrame({"ticker": ["PETR4"]}))
+
+
+def test_a_master_without_lives_reads_its_isin_as_the_life(master: SecurityMaster) -> None:
+    old = SecurityMaster(master.table.drop(columns="life"))
+    assert (old.table["life"] == old.table["isin"]).all()
 
 
 def test_missing_bars_manifest_is_recorded_as_none(store: DataStore) -> None:

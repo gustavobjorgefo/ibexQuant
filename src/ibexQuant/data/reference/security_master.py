@@ -5,19 +5,24 @@ Security master: permanent identifiers across ticker changes (ADR 0012).
 
 Responsibility
 --------------
-Cut ``bars_daily`` into spans — the sessions of one ``(ticker, isin,
+Cut ``bars_daily`` into spans — the sessions of one ``(ticker, life,
 market_type)`` — and join them into securities with the rules of H2.4:
-same ISIN, internal code to ISIN, adjacent renames confirmed by CNPJ, and
-hand-made overrides. Write the master, the candidates and a summary
-(H2.12), and answer ticker-to-security questions (H2.13).
+reviewed breaks, same ISIN, internal code to ISIN, adjacent renames confirmed
+by CNPJ, and hand-made overrides. Write the master, the candidates and a
+summary (H2.12), and answer ticker-to-security questions (H2.13).
 
 Contract
 --------
-- A security is a chain of ISINs in time; a link never merges two
+- A life is an ISIN, or the part of it from a reviewed break on (rule 0,
+  amendment of 2026-12-02); the rules below treat each life as an ISIN, and
+  links and candidates name lives.
+- A security is a chain of lives in time; a link never merges two
   securities nor joins listings that overlapped (H2.5).
 - Unconfirmed candidates stay unlinked (H2.7).
-- The ``security_id`` is the ISIN of the security's earliest span (H2.11);
-  identifier changes against the previous build are reported.
+- The ``security_id`` is the life of the security's earliest span (H2.11):
+  an ISIN, or ``<ISIN>@<YYYYMMDD>`` for a life started by a break. Identifier
+  changes against the previous build are reported, with the sessions that
+  moved between identifiers.
 
 What does not belong here
 -------------------------
@@ -47,7 +52,7 @@ from ibexQuant.data.reference.errors import (
     SecurityMasterNotBuiltError,
     SecurityNotFoundError,
 )
-from ibexQuant.data.reference.overrides import IsinPair, LinkOverrides
+from ibexQuant.data.reference.overrides import IsinBreak, IsinPair, LinkOverrides, parse_life
 from ibexQuant.data.store import DataStore
 from ibexQuant.data.store.atomic import replace_atomically
 
@@ -55,7 +60,8 @@ CURATED_PARTS: Final[tuple[str, ...]] = ("b3",)
 MASTER_FILE: Final[str] = "security_master.parquet"
 CANDIDATES_FILE: Final[str] = "link_candidates.parquet"
 SUMMARY_FILE: Final[str] = "security_master.json"
-SUMMARY_SCHEMA_VERSION: Final[int] = 1
+SUMMARY_SCHEMA_VERSION: Final[int] = 2
+"""2: ``identifier_changes`` became an object and ``breaks`` was added (2026-12)."""
 
 MAX_GAP_SESSIONS: Final[int] = 5
 """Sessions allowed between the end of a listing and the start of its successor."""
@@ -84,6 +90,7 @@ MASTER_COLUMNS: Final[tuple[str, ...]] = (
     "security_id",
     "ticker",
     "isin",
+    "life",
     "market_type",
     "first_session",
     "last_session",
@@ -119,6 +126,46 @@ STATUSES: Final[tuple[str, ...]] = (
 
 
 @dataclass(frozen=True, slots=True)
+class MovedSessions:
+    """Sessions that carried ``old_id`` in the previous build and ``new_id`` now."""
+
+    old_id: str
+    new_id: str
+    first_session: str
+    last_session: str
+    sessions: int
+
+
+@dataclass(frozen=True, slots=True)
+class IdentifierChanges:
+    """
+    Changes against the previous build.
+
+    Attributes
+    ----------
+    spans : int
+        Spans present in both builds whose ``security_id`` differs.
+    moved : list[MovedSessions]
+        Sessions that moved between identifiers, by pair of identifiers.
+    """
+
+    spans: int
+    moved: list[MovedSessions]
+
+
+@dataclass(frozen=True, slots=True)
+class BreakReport:
+    """One applied break, with the sessions of its ISIN on each side."""
+
+    isin: str
+    start: str
+    life: str
+    note: str
+    sessions_before: int
+    sessions_after: int
+
+
+@dataclass(frozen=True, slots=True)
 class BuildSummary:
     """
     Outcome of one build, also written to ``security_master.json``.
@@ -135,8 +182,13 @@ class BuildSummary:
         Pre-1995 codes with more than one possible ISIN successor (not linked).
     ambiguous_issuers : list[str]
         Issuer codes that map to more than one CNPJ (not used).
-    identifier_changes : int
-        Spans whose ``security_id`` differs from the previous build.
+    identifier_changes : IdentifierChanges
+        Spans and sessions whose ``security_id`` differs from the previous build.
+    breaks : list[BreakReport]
+        The reviewed breaks applied (rule 0).
+    overrides_on_broken_isins : list[str]
+        ``links:`` and ``rejections:`` entries that name an ISIN with breaks,
+        to be read again: a plain ISIN there names its first life.
     inputs : dict[str, str | None]
         SHA-256 of each input file, by name.
     built_at : str
@@ -150,7 +202,9 @@ class BuildSummary:
     candidates: dict[str, int]
     ambiguous_internal_codes: int
     ambiguous_issuers: list[str]
-    identifier_changes: int
+    identifier_changes: IdentifierChanges
+    breaks: list[BreakReport]
+    overrides_on_broken_isins: list[str]
     inputs: dict[str, str | None]
     built_at: str
 
@@ -221,11 +275,15 @@ def build_security_master(store: DataStore, overrides: LinkOverrides) -> BuildSu
     SecurityMasterNotBuiltError
         If ``bars_daily`` has no partition.
     SecurityMasterBuildError
-        If an override names an unknown ISIN, is not in time order, rejects a
-        pair that is not a candidate, or breaks a chain.
+        If an override names an unknown ISIN or life, is not in time order,
+        rejects a pair that is not a candidate, or breaks a chain; or if a
+        break does not start on a session of its ISIN after at least one
+        session without trades.
     """
     bars = _load_bars(store)
     sessions = pd.DatetimeIndex(sorted(bars["session_date"].unique()))
+    breaks = _check_breaks(bars, sessions, overrides.breaks)
+    bars["life"] = _lives(bars, overrides.breaks)
     spans = _spans(bars, sessions)
     nodes = _nodes(spans)
 
@@ -243,7 +301,7 @@ def build_security_master(store: DataStore, overrides: LinkOverrides) -> BuildSu
     candidates["status"] = _decide(chain, candidates, rejected, overrides.links)
 
     master = _master(spans, nodes, chain)
-    changes = _identifier_changes(store, master)
+    changes = _identifier_changes(store, master, bars)
     _write(store, master, candidates)
 
     inputs: dict[str, str | None] = {
@@ -260,6 +318,8 @@ def build_security_master(store: DataStore, overrides: LinkOverrides) -> BuildSu
         ambiguous_internal_codes=ambiguous_codes,
         ambiguous_issuers=sorted(ambiguous_issuers),
         identifier_changes=changes,
+        breaks=breaks,
+        overrides_on_broken_isins=_on_broken_isins(overrides),
         inputs=inputs,
         built_at=dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
     )
@@ -291,7 +351,8 @@ class SecurityMaster:
     Parameters
     ----------
     table : pandas.DataFrame
-        The master, with :data:`MASTER_COLUMNS`.
+        The master, with :data:`MASTER_COLUMNS`. A master written before rule 0
+        has no ``life``; it is the ``isin`` there, as no ISIN was cut.
 
     Examples
     --------
@@ -301,10 +362,13 @@ class SecurityMaster:
     """
 
     def __init__(self, table: pd.DataFrame) -> None:
-        missing = sorted(set(MASTER_COLUMNS) - set(table.columns))
+        missing = sorted(set(MASTER_COLUMNS) - set(table.columns) - {"life"})
         if missing:
             raise ValueError(f"The master table lacks column(s) {missing}.")
+        if "life" not in table.columns:
+            table = table.assign(life=table["isin"])
         self._table: pd.DataFrame = table.reset_index(drop=True)
+        self._starts: pd.DataFrame | None = None
 
     @classmethod
     def load(cls, store: DataStore) -> Self:
@@ -369,6 +433,45 @@ class SecurityMaster:
             raise SecurityNotFoundError(f"Unknown security {security_id}.")
         return rows.sort_values(["first_session", "ticker"]).reset_index(drop=True)
 
+    def lives(self, isins: pd.Series, sessions: pd.Series) -> pd.Series:
+        """
+        Return the life of each ISIN on each session (rule 0).
+
+        An ISIN without breaks has one life, itself. With breaks, the life of a
+        session is the latest life that started on or before it; a session
+        before the ISIN's first trade belongs to its first life.
+
+        Parameters
+        ----------
+        isins, sessions : pandas.Series
+            Aligned: one ISIN and one session per element.
+
+        Returns
+        -------
+        pandas.Series
+            Life names, with the index of ``isins``; missing for an unknown ISIN.
+        """
+        return self._locate(isins, sessions)["life"]
+
+    def security_ids(self, isins: pd.Series, sessions: pd.Series) -> pd.Series:
+        """
+        Return the ``security_id`` of each ISIN on each session.
+
+        The identifier of the life in force (:meth:`lives`); without breaks it
+        is the same for every session of an ISIN.
+
+        Parameters
+        ----------
+        isins, sessions : pandas.Series
+            Aligned: one ISIN and one session per element.
+
+        Returns
+        -------
+        pandas.Series
+            Identifiers, with the index of ``isins``; missing for an unknown ISIN.
+        """
+        return self._locate(isins, sessions)["security_id"]
+
     def ticker_at(self, security_id: str, as_of: DateLike) -> str:
         """
         Return the round-lot ticker of ``security_id`` on ``as_of``.
@@ -392,6 +495,55 @@ class SecurityMaster:
             raise SecurityNotFoundError(f"{security_id} had no round-lot listing on {day.date()}.")
         return str(rows.sort_values("first_session").iloc[-1]["ticker"])
 
+    # --- Lives ---
+
+    def _locate(self, isins: pd.Series, sessions: pd.Series) -> pd.DataFrame:
+        starts = self._life_starts()
+        isin = isins.astype(str).to_numpy()
+        first = starts.drop_duplicates("isin").set_index("isin")
+        located = first.reindex(isin)[["life", "security_id"]].reset_index(drop=True)
+        broken = starts["isin"].duplicated(keep=False)
+        several = pd.Series(isin).isin(set(starts.loc[broken, "isin"]))
+        if several.any():
+            query = pd.DataFrame(
+                {
+                    "isin": isin[several.to_numpy()],
+                    "session": pd.to_datetime(sessions.to_numpy()[several.to_numpy()]).astype(
+                        "datetime64[ns]"
+                    ),
+                    "order": several[several].index,
+                }
+            )
+            dated = query[query["session"].notna()].sort_values("session")
+            found = pd.merge_asof(
+                dated,
+                starts[broken].rename(columns={"first_session": "session"}),
+                on="session",
+                by="isin",
+                direction="backward",
+            ).dropna(subset=["life"])
+            located.loc[found["order"], ["life", "security_id"]] = found[
+                ["life", "security_id"]
+            ].to_numpy()
+        located.index = isins.index
+        return located.astype("string")
+
+    def _life_starts(self) -> pd.DataFrame:
+        """First session of each life, with its identifier, in time order."""
+        if self._starts is None:
+            self._starts = (
+                self._table.groupby(["isin", "life", "security_id"], observed=True)[
+                    "first_session"
+                ]
+                .min()
+                .reset_index()
+                .astype({"isin": str, "life": str, "security_id": str})
+                .astype({"first_session": "datetime64[ns]"})
+                .sort_values(["first_session", "isin"], kind="stable")
+                .reset_index(drop=True)
+            )
+        return self._starts
+
 
 # --- Inputs ---
 
@@ -410,9 +562,70 @@ def _load_bars(store: DataStore) -> pd.DataFrame:
     return bars.reset_index(drop=True)
 
 
+# --- Breaks (rule 0) ---
+
+
+def _check_breaks(
+    bars: pd.DataFrame, sessions: pd.DatetimeIndex, breaks: Iterable[IsinBreak]
+) -> list[BreakReport]:
+    """Check each break against the sessions of its ISIN and describe it."""
+    reports = []
+    for entry in breaks:
+        start = pd.Timestamp(entry.start)
+        traded = pd.DatetimeIndex(bars.loc[bars["isin"] == entry.isin, "session_date"].unique())
+        if start not in traded:
+            raise SecurityMasterBuildError(
+                f"Break {entry.life}: {entry.isin} did not trade on {entry.start}."
+            )
+        before = traded[traded < start]
+        if before.empty:
+            raise SecurityMasterBuildError(
+                f"Break {entry.life}: {entry.isin} has no session before {entry.start}."
+            )
+        previous = pd.Timestamp(sessions[int(sessions.searchsorted(start)) - 1])
+        if before[-1] == previous:
+            raise SecurityMasterBuildError(
+                f"Break {entry.life}: {entry.isin} traded on {previous.date()}, the session "
+                "before; a break follows at least one session without trades."
+            )
+        reports.append(
+            BreakReport(
+                isin=entry.isin,
+                start=entry.start.isoformat(),
+                life=entry.life,
+                note=entry.note,
+                sessions_before=len(before),
+                sessions_after=int((traded >= start).sum()),
+            )
+        )
+    return reports
+
+
+def _lives(bars: pd.DataFrame, breaks: Iterable[IsinBreak]) -> pd.Series:
+    """The life of each bar: its ISIN, or the latest break of the ISIN it follows."""
+    life = bars["isin"].copy()
+    for entry in sorted(breaks, key=lambda item: item.start):
+        after = (bars["isin"] == entry.isin) & (bars["session_date"] >= pd.Timestamp(entry.start))
+        life[after] = entry.life
+    return life
+
+
+def _on_broken_isins(overrides: LinkOverrides) -> list[str]:
+    broken = {entry.isin for entry in overrides.breaks}
+    return [
+        f"{section}: {pair.from_isin} -> {pair.to_isin}"
+        for section, pairs in (("links", overrides.links), ("rejections", overrides.rejections))
+        for pair in pairs
+        if {parse_life(pair.from_isin)[0], parse_life(pair.to_isin)[0]} & broken
+    ]
+
+
+# --- Spans and nodes ---
+
+
 def _spans(bars: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
     spans = (
-        bars.groupby(["ticker", "isin", "market_type"], observed=True)["session_date"]
+        bars.groupby(["ticker", "isin", "life", "market_type"], observed=True)["session_date"]
         .agg(first_session="min", last_session="max", sessions="count")
         .reset_index()
     )
@@ -422,14 +635,15 @@ def _spans(bars: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
 
 
 def _nodes(spans: pd.DataFrame) -> pd.DataFrame:
-    """One row per ISIN; timing from round-lot spans when there are any."""
+    """One row per life; timing from round-lot spans when there are any."""
     round_lot = spans[spans["market_type"] == ROUND_LOT]
-    timed = pd.concat([round_lot, spans[~spans["isin"].isin(round_lot["isin"])]])
-    first = timed.sort_values("first_pos").groupby("isin").first()
-    last = timed.sort_values("last_pos").groupby("isin").last()
+    timed = pd.concat([round_lot, spans[~spans["life"].isin(round_lot["life"])]])
+    first = timed.sort_values("first_pos").groupby("life").first()
+    last = timed.sort_values("last_pos").groupby("life").last()
     nodes = pd.DataFrame(
         {
-            "isin": first.index,
+            "life": first.index,
+            "isin": first["isin"].to_numpy(),
             "first_pos": first["first_pos"].to_numpy(),
             "last_pos": last.loc[first.index, "last_pos"].to_numpy(),
             "first_session": first["first_session"].to_numpy(),
@@ -440,7 +654,7 @@ def _nodes(spans: pd.DataFrame) -> pd.DataFrame:
     )
     nodes["is_isin"] = nodes["isin"].map(is_isin)
     nodes["kind"] = nodes["isin"].str[6:11].where(nodes["is_isin"])
-    return nodes.set_index("isin", drop=False)
+    return nodes.set_index("life", drop=False)
 
 
 def _issuer_cnpj(fca: pd.DataFrame, spans: pd.DataFrame) -> tuple[dict[str, str], set[str]]:
@@ -490,9 +704,11 @@ class _Chain:
 
     def link_override(self, pair: IsinPair) -> None:
         old, new = pair.from_isin, pair.to_isin
-        for isin in (old, new):
-            if isin not in self._first:
-                raise SecurityMasterBuildError(f"Override {old} -> {new}: unknown ISIN {isin}.")
+        for life in (old, new):
+            if life not in self._first:
+                raise SecurityMasterBuildError(
+                    f"Override {old} -> {new}: unknown ISIN or life {life}."
+                )
         if self._first[new] <= self._last[old]:
             raise SecurityMasterBuildError(
                 f"Override {old} -> {new}: {new} traded before {old} ended; a security "
@@ -520,8 +736,8 @@ def _link_internal_codes(chain: _Chain, nodes: pd.DataFrame, spans: pd.DataFrame
         & (pairs["first_pos_new"] > pairs["last_pos_old"])
     ]
     ambiguous = 0
-    for old, group in pairs.groupby("isin_old"):
-        successors = group["isin_new"].unique()
+    for old, group in pairs.groupby("life_old"):
+        successors = group["life_new"].unique()
         if len(successors) != 1:
             ambiguous += 1
             continue
@@ -539,25 +755,27 @@ def _candidates(
     linkable = flat[flat["is_isin"] & flat["kind"].str[:2].isin(LINKABLE_TYPES)]
     pairs = linkable.merge(linkable, on="kind", suffixes=("_old", "_new"))
     gap = pairs["first_pos_new"] - pairs["last_pos_old"]
-    pairs = pairs[(gap >= 1) & (gap <= MAX_GAP_SESSIONS)].copy()
+    # Two lives of one ISIN are cut by a reviewed break; they are never a candidate.
+    different = pairs["isin_old"] != pairs["isin_new"]
+    pairs = pairs[(gap >= 1) & (gap <= MAX_GAP_SESSIONS) & different].copy()
     pairs["gap_sessions"] = gap[pairs.index]
 
     round_lot = bars[bars["market_type"] == ROUND_LOT]
-    last_close = round_lot.set_index(["isin", "session_date"])["close"]
-    first_open = round_lot.set_index(["isin", "session_date"])["open"]
+    last_close = round_lot.set_index(["life", "session_date"])["close"]
+    first_open = round_lot.set_index(["life", "session_date"])["open"]
     last_close = last_close[~last_close.index.duplicated()]
     first_open = first_open[~first_open.index.duplicated()]
-    old_keys = pd.MultiIndex.from_arrays([pairs["isin_old"], pairs["last_session_old"]])
-    new_keys = pd.MultiIndex.from_arrays([pairs["isin_new"], pairs["first_session_new"]])
+    old_keys = pd.MultiIndex.from_arrays([pairs["life_old"], pairs["last_session_old"]])
+    new_keys = pd.MultiIndex.from_arrays([pairs["life_new"], pairs["first_session_new"]])
     old_close = last_close.reindex(old_keys).to_numpy()
     new_open = first_open.reindex(new_keys).to_numpy()
 
     candidates = pd.DataFrame(
         {
-            "from_isin": pairs["isin_old"].to_numpy(),
+            "from_isin": pairs["life_old"].to_numpy(),
             "from_ticker": pairs["last_ticker_old"].to_numpy(),
             "from_last_session": pairs["last_session_old"].to_numpy(),
-            "to_isin": pairs["isin_new"].to_numpy(),
+            "to_isin": pairs["life_new"].to_numpy(),
             "to_ticker": pairs["first_ticker_new"].to_numpy(),
             "to_first_session": pairs["first_session_new"].to_numpy(),
             "gap_sessions": pairs["gap_sessions"].to_numpy(dtype="int64"),
@@ -663,17 +881,18 @@ def _pairs(candidates: pd.DataFrame) -> list[tuple[str, str]]:
 
 def _master(spans: pd.DataFrame, nodes: pd.DataFrame, chain: _Chain) -> pd.DataFrame:
     security: dict[str, str] = {}
-    for isin in nodes.sort_values("first_pos")["isin"]:
-        security[isin] = security[chain.predecessor[isin]] if isin in chain.predecessor else isin
+    for life in nodes.sort_values("first_pos")["life"]:
+        security[life] = security[chain.predecessor[life]] if life in chain.predecessor else life
 
     master = spans.sort_values(["first_pos", "ticker", "market_type"]).copy()
-    master["security_id"] = master["isin"].map(security)
-    first_of_isin = ~master.duplicated("isin")
-    node_rule = master["isin"].map(lambda isin: chain.rule.get(isin, FOUNDING))
-    master["link_rule"] = node_rule.where(first_of_isin, SAME_ISIN)
-    master["cnpj"] = master["isin"].map(nodes["cnpj"]).astype("string")
+    master["security_id"] = master["life"].map(security)
+    first_of_life = ~master.duplicated("life")
+    node_rule = master["life"].map(lambda life: chain.rule.get(life, FOUNDING))
+    master["link_rule"] = node_rule.where(first_of_life, SAME_ISIN)
+    master["cnpj"] = master["life"].map(nodes["cnpj"]).astype("string")
     master["ticker"] = master["ticker"].astype("string")
     master["isin"] = master["isin"].astype("string")
+    master["life"] = master["life"].astype("string")
     master["security_id"] = master["security_id"].astype("string")
     master["link_rule"] = master["link_rule"].astype("string")
     master["market_type"] = master["market_type"].astype("int16")
@@ -681,14 +900,46 @@ def _master(spans: pd.DataFrame, nodes: pd.DataFrame, chain: _Chain) -> pd.DataF
     return master[list(MASTER_COLUMNS)].reset_index(drop=True)
 
 
-def _identifier_changes(store: DataStore, master: pd.DataFrame) -> int:
+def _identifier_changes(
+    store: DataStore, master: pd.DataFrame, bars: pd.DataFrame
+) -> IdentifierChanges:
+    """Compare with the previous master by span, then by session where they differ."""
     path = store.curated(*CURATED_PARTS, MASTER_FILE)
     if not path.is_file():
-        return 0
+        return IdentifierChanges(spans=0, moved=[])
+    previous = pd.read_parquet(path)
+    if "life" not in previous.columns:  # a master written before rule 0
+        previous["life"] = previous["isin"]
     key = ["ticker", "isin", "market_type"]
-    previous = pd.read_parquet(path, columns=[*key, "security_id"])
-    joined = master[[*key, "security_id"]].merge(previous, on=key, suffixes=("", "_before"))
-    return int((joined["security_id"] != joined["security_id_before"]).sum())
+    keep = [*key, "life", "first_session", "last_session", "security_id"]
+    same_span = master[keep].merge(previous[keep], on=[*key, "life"], suffixes=("", "_before"))
+    spans = int((same_span["security_id"] != same_span["security_id_before"]).sum())
+
+    overlapping = master[keep].merge(previous[keep], on=key, suffixes=("", "_before"))
+    overlapping = overlapping[
+        (overlapping["security_id"] != overlapping["security_id_before"])
+        & (overlapping["first_session"] <= overlapping["last_session_before"])
+        & (overlapping["first_session_before"] <= overlapping["last_session"])
+    ]
+    if overlapping.empty:
+        return IdentifierChanges(spans=spans, moved=[])
+    rows = bars[["session_date", *key]].merge(overlapping, on=key)
+    rows = rows[
+        rows["session_date"].between(rows["first_session"], rows["last_session"])
+        & rows["session_date"].between(rows["first_session_before"], rows["last_session_before"])
+    ]
+    grouped = rows.groupby(["security_id_before", "security_id"])["session_date"]
+    moved = [
+        MovedSessions(
+            old_id=str(old),
+            new_id=str(new),
+            first_session=dates.min().date().isoformat(),
+            last_session=dates.max().date().isoformat(),
+            sessions=int(dates.nunique()),
+        )
+        for (old, new), dates in grouped
+    ]
+    return IdentifierChanges(spans=spans, moved=moved)
 
 
 def _write(store: DataStore, master: pd.DataFrame, candidates: pd.DataFrame) -> None:

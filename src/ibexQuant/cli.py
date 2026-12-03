@@ -36,9 +36,14 @@ Commands
     Print the index members whose ticker did not resolve to a security (by
     default those of IBOV and IBXX).
 ``ibexquant data review events [--status STATUS ...] [--yaml]``
-    Print the ex-sessions waiting for review (by default inferred splits and
-    unexplained jumps) with the prices around them, or, with ``--yaml``,
+    Print the ex-sessions waiting for review (by default inferred splits,
+    unexplained jumps and conflicts of share events) with the prices around
+    them, or, with ``--yaml``,
     ready-to-edit ``corporate_actions.yaml`` entries.
+``ibexquant data review jumps [--index INDEX ...] [--start DATE] [--warmup SESSIONS] [--csv PATH]``
+    List the moves kept raw in the ledger (unexplained jumps and conflicts),
+    the silence before each, and whether it reaches a study of the indices
+    from ``--start`` with that warmup (ADR 0013, H3.12).
 
 Exit codes
 ----------
@@ -57,6 +62,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from ibexQuant.data.store import DataStore, DataStoreError, Zone, resolve_data_root
@@ -86,8 +92,9 @@ EX_SESSION_STATUSES: Final[tuple[str, ...]] = (
     "unexplained_jump",
     "unexplained",
     "accepted",
+    "conflict",
 )
-REVIEWED_BY_DEFAULT: Final[tuple[str, ...]] = ("inferred", "unexplained_jump")
+REVIEWED_BY_DEFAULT: Final[tuple[str, ...]] = ("inferred", "unexplained_jump", "conflict")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -188,7 +195,20 @@ def _data_build_security_master(args: argparse.Namespace) -> int:
     )
     print(f"ambiguous pre-1995 codes: {summary.ambiguous_internal_codes}")
     print(f"ambiguous issuer codes: {len(summary.ambiguous_issuers)}")
-    print(f"identifier changes vs. previous build: {summary.identifier_changes}")
+    changes = summary.identifier_changes
+    print(f"identifier changes vs. previous build: {changes.spans} span(s)")
+    for moved in changes.moved:
+        print(
+            f"  {moved.sessions} session(s) {moved.first_session}..{moved.last_session}: "
+            f"{moved.old_id} -> {moved.new_id}"
+        )
+    for applied in summary.breaks:
+        print(
+            f"break {applied.life}: {applied.sessions_before} session(s) before, "
+            f"{applied.sessions_after} from {applied.start}"
+        )
+    for entry in summary.overrides_on_broken_isins:
+        print(f"review, names an ISIN with breaks: {entry}")
     if summary.inputs["ticker_links.yaml"] is None:
         print("built without overrides")
     return EXIT_OK
@@ -410,6 +430,43 @@ def _data_review_universe(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _data_review_jumps(args: argparse.Namespace) -> int:
+    """Print the moves kept raw and whether they reach a study; optionally save them."""
+    import pandas as pd
+
+    from ibexQuant.data.dataset import B3Dataset, DatasetNotReadyError
+    from ibexQuant.data.quality import DEFAULT_INDICES, DORMANT_SESSIONS, review_jumps
+
+    try:
+        dataset = B3Dataset.open(DataStore.open())
+    except DatasetNotReadyError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return EXIT_USAGE
+    indices = args.index or list(DEFAULT_INDICES)
+    review = review_jumps(dataset, indices, args.start, args.warmup)
+    if args.csv is not None:
+        review.to_csv(args.csv, index=False, date_format="%Y-%m-%d")
+    names = " or ".join(indices)
+    print(f"moves kept raw: {len(review)} ({(review['status'] == 'conflict').sum()} conflict)")
+    print(f"members of {names} at the move: {review['member_at_jump'].sum()}")
+    print(
+        f"break candidates ({DORMANT_SESSIONS}+ sessions without trades): "
+        f"{review['break_candidate'].sum()}"
+    )
+    print(
+        f"reach a study of {names} from {args.start} with a warmup of {args.warmup}: "
+        f"{review['reaches_study'].sum()}"
+    )
+    shown = review[review["member_at_jump"] | review["reaches_study"]]
+    if not shown.empty:
+        with pd.option_context("display.max_rows", None, "display.width", 200):
+            print()
+            print(shown.drop(columns=["isin", "previous_close", "open"]).to_string(index=False))
+    if args.csv is not None:
+        print(f"\nsaved: {args.csv}")
+    return EXIT_OK
+
+
 def _data_review_events(args: argparse.Namespace) -> int:
     """Print the ex-sessions to review, as a table or as override entries to edit."""
     import pandas as pd
@@ -423,7 +480,7 @@ def _data_review_events(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     statuses = args.status or list(REVIEWED_BY_DEFAULT)
     shown = ex[ex["status"].isin(statuses)]
-    unplaced = events[events["status"] == "review"]
+    unplaced = events[(events["status"] == "review") & (events["placement"] == "no_ex_session")]
     if shown.empty and unplaced.empty:
         print("Nothing to review.")
         return EXIT_OK
@@ -459,6 +516,7 @@ def _data_review_events(args: argparse.Namespace) -> int:
 def _events_as_yaml(ex: pd.DataFrame, events: pd.DataFrame) -> str:
     """Render ex-sessions as ``corporate_actions.yaml`` entries, to review and edit."""
     inferred = events[events["status"] == "inferred"].set_index(["isin", "ex_date"])
+    opposed = events[(events["status"] == "review") & events["ex_session"].notna()]
     rejections, accepted = ["rejections:"], ["accepted:"]
     for record in ex.to_dict("records"):
         day = str(record["session_date"])[:10]
@@ -475,6 +533,22 @@ def _events_as_yaml(ex: pd.DataFrame, events: pd.DataFrame) -> str:
                 f"  # - {{isin: {record['isin']}, ex_date: {day}, type: {kind}, "
                 'source: inferred, note: "TODO"}',
             ]
+        elif record["status"] == "conflict":
+            rejections.append(f"  # opposite share events, reject the wrong one: {where}")
+            same = opposed[
+                (opposed["isin"] == record["isin"])
+                & (opposed["ex_session"] == record["session_date"])
+            ]
+            for event in same.to_dict("records"):
+                kind, ratio = event["event_type"], float(event["share_ratio"])
+                if event["source"] == "manual":
+                    # A manual event is not rejected: its entry is removed from events:.
+                    rejections.append(f"  # manual {kind} {ratio:g}: remove it from events:")
+                    continue
+                rejections.append(
+                    f"  # - {{isin: {record['isin']}, ex_date: {str(event['ex_date'])[:10]}, "
+                    f'type: {kind}, source: {event["source"]}, note: "TODO"}}  # ratio {ratio:g}'
+                )
         else:
             accepted += [
                 f"  # {where}",
@@ -576,5 +650,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Only this index (repeatable; default: IBOV and IBXX).",
     )
     review_universe.set_defaults(handler=_data_review_universe)
+    review_jumps = subjects.add_parser(
+        "jumps", help="Moves kept raw in the ledger and whether they reach a study."
+    )
+    review_jumps.add_argument(
+        "--index", action="append", help="Index of the study (repeatable; default: IBOV and IBXX)."
+    )
+    review_jumps.add_argument(
+        "--start", default="2018-01-01", help="First session of the study (default: 2018-01-01)."
+    )
+    review_jumps.add_argument(
+        "--warmup", type=int, default=252, help="Sessions the features read (default: 252)."
+    )
+    review_jumps.add_argument("--csv", type=Path, help="Also save every row to this CSV file.")
+    review_jumps.set_defaults(handler=_data_review_jumps)
 
     return parser

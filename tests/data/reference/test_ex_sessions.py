@@ -129,6 +129,22 @@ def test_no_bars_give_an_empty_table_with_the_columns() -> None:
     assert list(ex.columns) == list(EX_SESSION_COLUMNS)
 
 
+def test_a_new_life_starts_a_new_history() -> None:
+    bars = frame(
+        bar("2024-01-02", PETR, 100),
+        bar("2024-01-03", PETR, 100),
+        bar("2024-01-05", PETR, 200),
+        bar("2024-01-08", PETR, 201),
+    ).assign(life=[PETR, PETR, f"{PETR}@20240105", f"{PETR}@20240105"])
+    runs = distribution_runs(bars)
+    assert runs["life"].tolist() == [PETR, f"{PETR}@20240105", f"{PETR}@20240105"]
+    ex = find_ex_sessions(bars)
+    assert ex["session_date"].tolist() == [pd.Timestamp("2024-01-08")]
+    # A data-com before the break finds no ex-session in the new life.
+    placed = match_by_date(pd.Series([PETR]), pd.Series([pd.Timestamp("2024-01-03")]), runs)
+    assert placed["outcome"].tolist() == [MatchOutcome.NOT_TRADED]
+
+
 # --- Matching by data-com ---
 
 
