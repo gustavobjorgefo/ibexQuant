@@ -40,6 +40,10 @@ Commands
     unexplained jumps and conflicts of share events) with the prices around
     them, or, with ``--yaml``,
     ready-to-edit ``corporate_actions.yaml`` entries.
+``ibexquant data review jumps [--index INDEX ...] [--start DATE] [--warmup SESSIONS] [--csv PATH]``
+    List the moves kept raw in the ledger (unexplained jumps and conflicts),
+    the silence before each, and whether it reaches a study of the indices
+    from ``--start`` with that warmup (ADR 0013, H3.12).
 
 Exit codes
 ----------
@@ -58,6 +62,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from ibexQuant.data.store import DataStore, DataStoreError, Zone, resolve_data_root
@@ -425,6 +430,43 @@ def _data_review_universe(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _data_review_jumps(args: argparse.Namespace) -> int:
+    """Print the moves kept raw and whether they reach a study; optionally save them."""
+    import pandas as pd
+
+    from ibexQuant.data.dataset import B3Dataset, DatasetNotReadyError
+    from ibexQuant.data.quality import DEFAULT_INDICES, DORMANT_SESSIONS, review_jumps
+
+    try:
+        dataset = B3Dataset.open(DataStore.open())
+    except DatasetNotReadyError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return EXIT_USAGE
+    indices = args.index or list(DEFAULT_INDICES)
+    review = review_jumps(dataset, indices, args.start, args.warmup)
+    if args.csv is not None:
+        review.to_csv(args.csv, index=False, date_format="%Y-%m-%d")
+    names = " or ".join(indices)
+    print(f"moves kept raw: {len(review)} ({(review['status'] == 'conflict').sum()} conflict)")
+    print(f"members of {names} at the move: {review['member_at_jump'].sum()}")
+    print(
+        f"break candidates ({DORMANT_SESSIONS}+ sessions without trades): "
+        f"{review['break_candidate'].sum()}"
+    )
+    print(
+        f"reach a study of {names} from {args.start} with a warmup of {args.warmup}: "
+        f"{review['reaches_study'].sum()}"
+    )
+    shown = review[review["member_at_jump"] | review["reaches_study"]]
+    if not shown.empty:
+        with pd.option_context("display.max_rows", None, "display.width", 200):
+            print()
+            print(shown.drop(columns=["isin", "previous_close", "open"]).to_string(index=False))
+    if args.csv is not None:
+        print(f"\nsaved: {args.csv}")
+    return EXIT_OK
+
+
 def _data_review_events(args: argparse.Namespace) -> int:
     """Print the ex-sessions to review, as a table or as override entries to edit."""
     import pandas as pd
@@ -608,5 +650,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Only this index (repeatable; default: IBOV and IBXX).",
     )
     review_universe.set_defaults(handler=_data_review_universe)
+    review_jumps = subjects.add_parser(
+        "jumps", help="Moves kept raw in the ledger and whether they reach a study."
+    )
+    review_jumps.add_argument(
+        "--index", action="append", help="Index of the study (repeatable; default: IBOV and IBXX)."
+    )
+    review_jumps.add_argument(
+        "--start", default="2018-01-01", help="First session of the study (default: 2018-01-01)."
+    )
+    review_jumps.add_argument(
+        "--warmup", type=int, default=252, help="Sessions the features read (default: 252)."
+    )
+    review_jumps.add_argument("--csv", type=Path, help="Also save every row to this CSV file.")
+    review_jumps.set_defaults(handler=_data_review_jumps)
 
     return parser
