@@ -21,8 +21,9 @@ Contract
   anchor defaults to ``end`` and may not precede it. Factors come from the
   derived factor table, joined by security, so a followed ticker is adjusted
   along its whole chain. ``adjusted=False`` serves raw prices.
-- A served range that contains an unexplained jump of the ledger is logged
-  as a warning: the raw move stays in the adjusted series (H4.9). The ledger's
+- A served range that contains an unexplained jump of the ledger, or a
+  conflict of share events (ADR 0013, amendment of 2026-12-02), is logged as
+  a warning: the raw move stays in the adjusted series (H4.9). The ledger's
   jumps are read once per provider, and each jump is logged once per provider,
   however many requests cross it (ADR 0017, B1.e).
 - Renames are followed by default (ADR 0012, H2.14): a ticker is resolved
@@ -333,12 +334,15 @@ class B3Provider(MarketDataProvider):
             )
 
     def _unexplained_jumps(self) -> pd.DataFrame:
-        """The ledger's unexplained jumps, read on first use."""
+        """The ledger's unexplained jumps and conflicts, read on first use."""
         if self._jumps is None:
             from ibexQuant.data.reference.corporate_actions import ExSessionStatus, read_ledger
 
             _, ex = read_ledger(self._store)
-            self._jumps = ex[ex["status"] == ExSessionStatus.UNEXPLAINED_JUMP]
+            # A conflict of share events is kept raw too, so it warns like a jump.
+            self._jumps = ex[
+                ex["status"].isin([ExSessionStatus.UNEXPLAINED_JUMP, ExSessionStatus.CONFLICT])
+            ]
         return self._jumps
 
     def _read_securities(

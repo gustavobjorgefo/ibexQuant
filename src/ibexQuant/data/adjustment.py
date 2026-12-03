@@ -148,8 +148,9 @@ class FactorSummary:
         Events that never take a factor, by type: terminal conversions and
         exchanges, redemptions, ``OTHER`` (H4.2).
     unexplained : dict[str, int]
-        Ex-sessions of the ledger with no event, by status: their raw move
-        stays in adjusted series.
+        Ex-sessions of the ledger with no event applied (unexplained, or a
+        conflict of share events), by status: their raw move stays in
+        adjusted series.
     ledger : dict[str, str]
         SHA-256 of the ledger files the factors were built from.
     built_at : str
@@ -196,7 +197,13 @@ def build_adjustment_factors(store: DataStore) -> FactorSummary:
 
     factors, rejected, ignored = compute_factors(events, ex, security_of, targets)
     unexplained = ex[
-        ex["status"].isin([ExSessionStatus.UNEXPLAINED, ExSessionStatus.UNEXPLAINED_JUMP])
+        ex["status"].isin(
+            [
+                ExSessionStatus.UNEXPLAINED,
+                ExSessionStatus.UNEXPLAINED_JUMP,
+                ExSessionStatus.CONFLICT,
+            ]
+        )
     ]
     summary = FactorSummary(
         factors=len(factors),

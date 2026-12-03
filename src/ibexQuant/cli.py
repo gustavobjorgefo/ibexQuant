@@ -36,8 +36,9 @@ Commands
     Print the index members whose ticker did not resolve to a security (by
     default those of IBOV and IBXX).
 ``ibexquant data review events [--status STATUS ...] [--yaml]``
-    Print the ex-sessions waiting for review (by default inferred splits and
-    unexplained jumps) with the prices around them, or, with ``--yaml``,
+    Print the ex-sessions waiting for review (by default inferred splits,
+    unexplained jumps and conflicts of share events) with the prices around
+    them, or, with ``--yaml``,
     ready-to-edit ``corporate_actions.yaml`` entries.
 
 Exit codes
@@ -86,8 +87,9 @@ EX_SESSION_STATUSES: Final[tuple[str, ...]] = (
     "unexplained_jump",
     "unexplained",
     "accepted",
+    "conflict",
 )
-REVIEWED_BY_DEFAULT: Final[tuple[str, ...]] = ("inferred", "unexplained_jump")
+REVIEWED_BY_DEFAULT: Final[tuple[str, ...]] = ("inferred", "unexplained_jump", "conflict")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -423,7 +425,7 @@ def _data_review_events(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     statuses = args.status or list(REVIEWED_BY_DEFAULT)
     shown = ex[ex["status"].isin(statuses)]
-    unplaced = events[events["status"] == "review"]
+    unplaced = events[(events["status"] == "review") & (events["placement"] == "no_ex_session")]
     if shown.empty and unplaced.empty:
         print("Nothing to review.")
         return EXIT_OK
@@ -459,6 +461,7 @@ def _data_review_events(args: argparse.Namespace) -> int:
 def _events_as_yaml(ex: pd.DataFrame, events: pd.DataFrame) -> str:
     """Render ex-sessions as ``corporate_actions.yaml`` entries, to review and edit."""
     inferred = events[events["status"] == "inferred"].set_index(["isin", "ex_date"])
+    opposed = events[(events["status"] == "review") & events["ex_session"].notna()]
     rejections, accepted = ["rejections:"], ["accepted:"]
     for record in ex.to_dict("records"):
         day = str(record["session_date"])[:10]
@@ -475,6 +478,22 @@ def _events_as_yaml(ex: pd.DataFrame, events: pd.DataFrame) -> str:
                 f"  # - {{isin: {record['isin']}, ex_date: {day}, type: {kind}, "
                 'source: inferred, note: "TODO"}',
             ]
+        elif record["status"] == "conflict":
+            rejections.append(f"  # opposite share events, reject the wrong one: {where}")
+            same = opposed[
+                (opposed["isin"] == record["isin"])
+                & (opposed["ex_session"] == record["session_date"])
+            ]
+            for event in same.to_dict("records"):
+                kind, ratio = event["event_type"], float(event["share_ratio"])
+                if event["source"] == "manual":
+                    # A manual event is not rejected: its entry is removed from events:.
+                    rejections.append(f"  # manual {kind} {ratio:g}: remove it from events:")
+                    continue
+                rejections.append(
+                    f"  # - {{isin: {record['isin']}, ex_date: {str(event['ex_date'])[:10]}, "
+                    f'type: {kind}, source: {event["source"]}, note: "TODO"}}  # ratio {ratio:g}'
+                )
         else:
             accepted += [
                 f"  # {where}",

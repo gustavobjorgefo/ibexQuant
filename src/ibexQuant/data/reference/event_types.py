@@ -61,6 +61,11 @@ CASH_TYPES: Final[frozenset[EventType]] = frozenset(
 )
 """Types that carry ``cash_amount``."""
 
+SHARE_TYPES: Final[frozenset[EventType]] = frozenset(
+    {EventType.SPLIT, EventType.REVERSE_SPLIT, EventType.STOCK_BONUS}
+)
+"""Types that change the number of shares of the same asset (H3.8 directions)."""
+
 CREDITED_LABELS: Final[dict[str, EventType | None]] = {
     "DIVIDENDO": EventType.CASH_DIVIDEND,
     "JUROS SOBRE CAPITAL PRÓPRIO": EventType.INTEREST_ON_CAPITAL,

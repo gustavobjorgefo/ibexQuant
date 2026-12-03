@@ -21,6 +21,10 @@ Contract
 - Events are merged per ISIN, ex-session (or ex-date when unplaced) and type;
   the highest-priority source supplies the events, lower sources confirm them
   one to one by amount or are written as conflicts (H3.8).
+- Same-asset share events of opposite direction on one ex-session are a
+  conflict: none is applied, the events wait in ``review`` and the
+  ex-session gets the status ``conflict`` until a rejection decides
+  (H3.8, amendment of 2026-12-02).
 - Outputs are replaced atomically; a build is a pure function of its inputs.
 
 What does not belong here
@@ -68,7 +72,7 @@ from ibexQuant.data.reference.corporate_action_sources import (
     listed_events,
 )
 from ibexQuant.data.reference.errors import SecurityMasterNotBuiltError
-from ibexQuant.data.reference.event_types import CASH_TYPES, EventType
+from ibexQuant.data.reference.event_types import CASH_TYPES, SHARE_TYPES, EventType
 from ibexQuant.data.reference.ex_sessions import (
     BAR_COLUMNS,
     EX_SESSION_COLUMNS,
@@ -129,6 +133,7 @@ EX_SESSION_TABLE_COLUMNS: Final[tuple[str, ...]] = (
     "event_ids",
 )
 CONFLICT_COLUMNS: Final[tuple[str, ...]] = (
+    "reason",
     "isin",
     "anchor_date",
     "event_type",
@@ -165,6 +170,14 @@ class ExSessionStatus:
     UNEXPLAINED_JUMP: Final[str] = "unexplained_jump"
     UNEXPLAINED: Final[str] = "unexplained"
     ACCEPTED: Final[str] = "accepted"
+    CONFLICT: Final[str] = "conflict"
+
+
+class ConflictReason:
+    """Values of the conflicts table's ``reason`` column (H3.9)."""
+
+    AMOUNT: Final[str] = "amount"
+    OPPOSITE_DIRECTION: Final[str] = "opposite_direction"
 
 
 EX_SESSION_STATUSES: Final[tuple[str, ...]] = (
@@ -173,6 +186,7 @@ EX_SESSION_STATUSES: Final[tuple[str, ...]] = (
     ExSessionStatus.UNEXPLAINED_JUMP,
     ExSessionStatus.UNEXPLAINED,
     ExSessionStatus.ACCEPTED,
+    ExSessionStatus.CONFLICT,
 )
 
 
@@ -214,7 +228,8 @@ class LedgerSummary:
     unexplained_by_year : dict[str, dict[str, int]]
         ``unexplained`` and ``unexplained_jump`` ex-sessions per year.
     conflicts : int
-        Lower-priority events whose amounts disagree with the kept ones.
+        Rows of the conflicts table: lower-priority events whose amounts
+        disagree with the kept ones, and share events of opposite direction.
     unresolved : dict[str, int]
         Source rows that could not be placed on an ISIN, by reason.
     inputs : dict[str, object]
@@ -256,7 +271,8 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
     SecurityMasterNotBuiltError
         If ``bars_daily`` or the security master is missing.
     LedgerBuildError
-        If a rejection or an accepted ex-session matches nothing.
+        If a rejection or an accepted ex-session matches nothing, or an
+        accepted ex-session is a conflict.
     """
     bars = _load_bars(store)
     runs = distribution_runs(bars)
@@ -283,9 +299,22 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
     events, conflicts = _merge_sources(events)
     pending = list(overrides.rejections)
     events["rejected"] = _rejected(events, pending)
+    events["opposed"] = _opposite_directions(events[~events["rejected"]]).reindex(
+        events.index, fill_value=False
+    )
+    conflicts = pd.concat(
+        [frame for frame in (conflicts, _direction_conflicts(events)) if not frame.empty]
+        or [conflicts],
+        ignore_index=True,
+    )
 
     security_of = dict(zip(master["isin"], master["security_id"], strict=False))
-    ex, inferred = _explain(ex, events[~events["rejected"]])
+    opposed = events[events["opposed"]]
+    ex, inferred = _explain(
+        ex,
+        events[~events["rejected"] & ~events["opposed"]],
+        set(zip(opposed["isin"], opposed["ex_session"], strict=True)),
+    )
     if not inferred.empty:
         inferred["rejected"] = _rejected(inferred, pending)
         ex = _unexplain(ex, inferred[inferred["rejected"]])
@@ -431,9 +460,7 @@ def _merge_sources(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     kept = events[events["priority"] == best]
     lower = events[events["priority"] != best]
     if lower.empty:
-        return kept.drop(columns=["priority", "amount"]), pd.DataFrame(
-            columns=list(CONFLICT_COLUMNS)
-        )
+        return kept.drop(columns=["priority", "amount"]), _conflict_frame([])
 
     conflicts = []
     confirmations: dict[int, list[str]] = {}
@@ -461,6 +488,7 @@ def _merge_sources(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
                 continue
             conflicts.append(
                 {
+                    "reason": ConflictReason.AMOUNT,
                     "isin": name[0],
                     "anchor_date": name[1],
                     "event_type": name[2],
@@ -473,9 +501,45 @@ def _merge_sources(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
             )
     for index, sources in confirmations.items():
         kept.at[index, "confirmed_by"] = ",".join(sorted(set(sources)))
-    return (
-        kept.drop(columns=["priority", "amount"]),
-        pd.DataFrame(conflicts, columns=list(CONFLICT_COLUMNS)),
+    return kept.drop(columns=["priority", "amount"]), _conflict_frame(conflicts)
+
+
+def _conflict_frame(rows: list[dict[str, object]]) -> pd.DataFrame:
+    return pd.DataFrame(rows, columns=list(CONFLICT_COLUMNS))
+
+
+def _opposite_directions(events: pd.DataFrame) -> pd.Series:
+    """Mark the share events of an ex-session that has ratios above and below 1 (H3.8)."""
+    share = (
+        events["event_type"].isin([kind.value for kind in SHARE_TYPES])
+        & (events["placement"] == MatchOutcome.MATCHED.value)
+        & events["ex_session"].notna()
+    )
+    ratios = events.loc[share, "share_ratio"].astype(float)
+    keys = [events.loc[share, "isin"], events.loc[share, "ex_session"]]
+    grows = (ratios > 1).groupby(keys).transform("any")
+    shrinks = (ratios < 1).groupby(keys).transform("any")
+    return (grows & shrinks).reindex(events.index, fill_value=False)
+
+
+def _direction_conflicts(events: pd.DataFrame) -> pd.DataFrame:
+    """One conflicts row per event of an ex-session with opposite directions."""
+    opposed = events[events["opposed"]]
+    return _conflict_frame(
+        [
+            {
+                "reason": ConflictReason.OPPOSITE_DIRECTION,
+                "isin": row["isin"],
+                "anchor_date": row["ex_session"],
+                "event_type": row["event_type"],
+                "source": row["source"],
+                "origin": row["origin"],
+                "amount": row["share_ratio"],
+                "kept_source": "",
+                "kept_amounts": "",
+            }
+            for _, row in opposed.iterrows()
+        ]
     )
 
 
@@ -519,6 +583,11 @@ def _accept(ex: pd.DataFrame, accepted: tuple[Accepted, ...]) -> pd.DataFrame:
             raise LedgerBuildError(
                 f"Accepted ex-session {entry.isin} {entry.session.date()} is not in the skeleton."
             )
+        if (status[hit] == ExSessionStatus.CONFLICT).any():
+            raise LedgerBuildError(
+                f"Accepted ex-session {entry.isin} {entry.session.date()} is a conflict of "
+                "share events: reject the wrong event instead."
+            )
         if (status[hit] == ExSessionStatus.EXPLAINED).all():
             raise LedgerBuildError(
                 f"Accepted ex-session {entry.isin} {entry.session.date()} is already explained."
@@ -530,7 +599,9 @@ def _accept(ex: pd.DataFrame, accepted: tuple[Accepted, ...]) -> pd.DataFrame:
 # --- Explaining the skeleton ---
 
 
-def _explain(ex: pd.DataFrame, events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _explain(
+    ex: pd.DataFrame, events: pd.DataFrame, opposed: set[tuple[str, pd.Timestamp]]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     placed = events[
         (events["placement"] == MatchOutcome.MATCHED.value) & events["ex_session"].notna()
     ]
@@ -545,6 +616,9 @@ def _explain(ex: pd.DataFrame, events: pd.DataFrame) -> tuple[pd.DataFrame, pd.D
         strict=True,
     )
     for isin, session, previous, ratio in rows:
+        if (isin, session) in opposed:
+            status.append(ExSessionStatus.CONFLICT)
+            continue
         if (isin, session) in explained:
             status.append(ExSessionStatus.EXPLAINED)
             continue
@@ -584,15 +658,17 @@ def _explain(ex: pd.DataFrame, events: pd.DataFrame) -> tuple[pd.DataFrame, pd.D
 
 def _finish_events(events: pd.DataFrame, security_of: dict[str, str]) -> pd.DataFrame:
     rejected = events["rejected"].fillna(False).astype(bool)
+    opposed = events["opposed"].fillna(False).astype(bool)
     events = events.reindex(columns=[*EVENT_COLUMNS, "anchor_date"]).copy()
     events["security_id"] = events["isin"].map(security_of).fillna("")
     events["status"] = np.select(
         [
             rejected,
+            opposed,
             events["source"] == Source.INFERRED.value,
             events["placement"] == MatchOutcome.NO_EX_SESSION.value,
         ],
-        [EventStatus.REJECTED, EventStatus.INFERRED, EventStatus.REVIEW],
+        [EventStatus.REJECTED, EventStatus.REVIEW, EventStatus.INFERRED, EventStatus.REVIEW],
         EventStatus.CONFIRMED,
     )
     for column in ("ex_date", "last_cum_date", "payment_date", "approved_on", "ex_session"):

@@ -122,6 +122,34 @@ def test_review_yaml_gives_entries_to_edit(
     assert f'  - {{isin: {PETR}, session: 2024-05-03, note: "TODO"}}' in out
 
 
+def test_review_shows_conflicts_and_their_events_as_rejections(
+    store: DataStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    overrides(
+        tmp_path,
+        monkeypatch,
+        f"events:\n  - {{isin: {PETR}, last_cum_date: 2024-04-25, type: REVERSE_SPLIT, "
+        "share_ratio: 0.5, note: x}\n",
+    )
+    main(["data", "build", "corporate-actions"])
+    capsys.readouterr()
+    assert main(["data", "review", "events"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "conflict" in out
+    assert "3 ex-session(s)." in out
+    assert main(["data", "review", "events", "--status", "conflict", "--yaml"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "  # opposite share events, reject the wrong one: PETR3" in out
+    assert (
+        f"  # - {{isin: {PETR}, ex_date: 2024-04-26, type: SPLIT, source: b3_listed, "
+        'note: "TODO"}  # ratio 2' in out
+    )
+    assert "  # manual REVERSE_SPLIT 0.5: remove it from events:" in out
+
+
 def test_review_with_nothing_left(store: DataStore, capsys: pytest.CaptureFixture[str]) -> None:
     main(["data", "build", "corporate-actions", "--no-overrides"])
     capsys.readouterr()
