@@ -322,7 +322,11 @@ one below 1:
 
 A `rejections:` entry (H3.11) on the wrong event resolves it, and the remaining events
 apply as usual. A missing event shows up as a jump someone sees; an event applied twice is
-silent, so the build applies neither. Spin-offs, exchanges and conversions relate two
+silent, so the build applies neither. (Clarified 2026-12-03, on implementation: the events of a conflict keep
+the event status `review` of H3.9, which no factor uses (H4); the ex-session's raw move stays
+in adjusted series and is counted and logged like an `unexplained_jump`; `review events` lists
+conflicts by default, and a manual event in a conflict is removed from `events:` rather than
+rejected.) Spin-offs, exchanges and conversions relate two
 ISINs (H3.7) and are outside this rule.
 
 **H3.9 — Conflicts table.** `corporate_action_conflicts.parquet` gains `reason`: `amount`
