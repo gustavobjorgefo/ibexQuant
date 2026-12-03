@@ -190,7 +190,20 @@ def _data_build_security_master(args: argparse.Namespace) -> int:
     )
     print(f"ambiguous pre-1995 codes: {summary.ambiguous_internal_codes}")
     print(f"ambiguous issuer codes: {len(summary.ambiguous_issuers)}")
-    print(f"identifier changes vs. previous build: {summary.identifier_changes}")
+    changes = summary.identifier_changes
+    print(f"identifier changes vs. previous build: {changes.spans} span(s)")
+    for moved in changes.moved:
+        print(
+            f"  {moved.sessions} session(s) {moved.first_session}..{moved.last_session}: "
+            f"{moved.old_id} -> {moved.new_id}"
+        )
+    for applied in summary.breaks:
+        print(
+            f"break {applied.life}: {applied.sessions_before} session(s) before, "
+            f"{applied.sessions_after} from {applied.start}"
+        )
+    for entry in summary.overrides_on_broken_isins:
+        print(f"review, names an ISIN with breaks: {entry}")
     if summary.inputs["ticker_links.yaml"] is None:
         print("built without overrides")
     return EXIT_OK

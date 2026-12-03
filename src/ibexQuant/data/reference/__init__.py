@@ -24,7 +24,10 @@ from ibexQuant.data.reference.overrides import (
     parse_life,
 )
 from ibexQuant.data.reference.security_master import (
+    BreakReport,
     BuildSummary,
+    IdentifierChanges,
+    MovedSessions,
     SecurityMaster,
     build_security_master,
     implied_factor,
@@ -33,10 +36,13 @@ from ibexQuant.data.reference.security_master import (
 )
 
 __all__ = [
+    "BreakReport",
     "BuildSummary",
+    "IdentifierChanges",
     "IsinBreak",
     "IsinPair",
     "LinkOverrides",
+    "MovedSessions",
     "OverridesFormatError",
     "SecurityMaster",
     "SecurityMasterBuildError",
