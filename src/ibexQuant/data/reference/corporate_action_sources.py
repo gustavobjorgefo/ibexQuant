@@ -115,9 +115,17 @@ class IsinLocator:
 
     def __init__(self, master: pd.DataFrame) -> None:
         round_lot = master[master["market_type"] == ROUND_LOT]
+        # One interval per life, not per ISIN: a reused ISIN (ADR 0012, rule 0) is
+        # not in force between its lives, when its chain trades under another ISIN.
+        lives = round_lot["life"] if "life" in round_lot else round_lot["isin"]
         intervals = (
-            round_lot.groupby(["security_id", "isin"], observed=True)
-            .agg(first=("first_session", "min"), last=("last_session", "max"))
+            round_lot.assign(life=lives)
+            .groupby(["security_id", "life"], observed=True)
+            .agg(
+                isin=("isin", "first"),
+                first=("first_session", "min"),
+                last=("last_session", "max"),
+            )
             .reset_index()
             .sort_values(["security_id", "first"])
         )

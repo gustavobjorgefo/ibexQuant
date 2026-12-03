@@ -106,6 +106,23 @@ def test_locator_reports_several_isins(locator: IsinLocator) -> None:
     assert locator.isin_at(securities, DAY("2020-01-02")) == (None, "several ISINs")
 
 
+def test_locator_reads_a_reused_isin_only_within_its_lives() -> None:
+    # GPA: the PN traded until 2009, the chain then traded as PNA, and the PN ISIN was
+    # reused from 2011 (ADR 0012, rule 0). A PNA dividend of 2010 is the PNA's.
+    pn, pna = "BRPCARACNPR0", "BRPCARACNPA6"
+    master = pd.DataFrame(
+        [
+            {**span(pn, "PCAR4", pn, "2000-01-03", "2009-07-06"), "life": pn},
+            {**span(pn, "PCAR5", pna, "2009-07-07", "2011-03-31"), "life": pna},
+            {**span(pn, "PCAR4", pn, "2011-04-01", "2026-11-06"), "life": f"{pn}@20110401"},
+        ]
+    )
+    reused = IsinLocator(master)
+    securities = reused.securities_with_prefix("BRPCARACNPA")
+    assert reused.isin_at(securities, DAY("2010-04-29")) == (pna, "")
+    assert reused.isin_at(securities, DAY("2012-01-02")) == (pn, "")
+
+
 # --- B3 listed companies ---
 
 
