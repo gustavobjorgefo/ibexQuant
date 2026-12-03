@@ -6,9 +6,19 @@ Hand-made link decisions: ``ticker_links.yaml`` (ADR 0012, H2.10).
 Responsibility
 --------------
 Read and validate the *shape* of the override file: version, lists of
-``from`` / ``to`` / ``note`` entries, no pair decided twice. Whether the ISINs
-exist and the pair is in time order is checked by the build, which has the
-spans.
+``from`` / ``to`` / ``note`` entries, no pair decided twice, and the
+``breaks:`` that cut a reused ISIN into lives (amendment of 2026-12-02):
+``isin`` / ``start`` / ``note``, no break declared twice.
+
+Contract
+--------
+- A life is named by its ISIN (the first life) or ``<ISIN>@<YYYYMMDD>`` (the
+  life a break starts on that session); see :func:`life_name`.
+- ``links:`` and ``rejections:`` may name a life; a ``@`` name must be one of
+  the file's breaks, and the two sides of an entry must be different ISINs.
+- Whether the ISINs exist, the pair is in time order and a break's ``start``
+  follows a session without trades is checked by the build, which has the
+  spans.
 
 What does not belong here
 -------------------------
@@ -18,7 +28,9 @@ What does not belong here
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Self
@@ -27,8 +39,11 @@ import yaml
 
 OVERRIDES_FILE: Final[str] = "ticker_links.yaml"
 SCHEMA_VERSION: Final[int] = 1
-_TOP_KEYS: Final[frozenset[str]] = frozenset({"version", "links", "rejections"})
+LIFE_SEPARATOR: Final[str] = "@"
+_TOP_KEYS: Final[frozenset[str]] = frozenset({"version", "links", "rejections", "breaks"})
 _ENTRY_KEYS: Final[frozenset[str]] = frozenset({"from", "to", "note"})
+_BREAK_KEYS: Final[frozenset[str]] = frozenset({"isin", "start", "note"})
+_LIFE: Final[re.Pattern[str]] = re.compile(r"^(?P<isin>[^@\s]+)@(?P<start>\d{8})$")
 
 
 class OverridesFormatError(ValueError):
@@ -45,6 +60,69 @@ class IsinPair:
 
 
 @dataclass(frozen=True, slots=True)
+class IsinBreak:
+    """One reviewed break: from ``start`` on, ``isin`` names a new security's life."""
+
+    isin: str
+    start: dt.date
+    note: str
+
+    @property
+    def life(self) -> str:
+        """The name of the life this break starts."""
+        return life_name(self.isin, self.start)
+
+
+def life_name(isin: str, start: dt.date | None = None) -> str:
+    """
+    Name a life of an ISIN (ADR 0012, H2.11, amendment of 2026-12-02).
+
+    Parameters
+    ----------
+    isin : str
+        The ISIN.
+    start : datetime.date, optional
+        First session of a life started by a break; ``None`` for the first life.
+
+    Returns
+    -------
+    str
+        ``isin`` for the first life, ``<ISIN>@<YYYYMMDD>`` otherwise.
+    """
+    return isin if start is None else f"{isin}{LIFE_SEPARATOR}{start:%Y%m%d}"
+
+
+def parse_life(name: str) -> tuple[str, dt.date | None]:
+    """
+    Split a life name into its ISIN and the start of the life.
+
+    Parameters
+    ----------
+    name : str
+        An ISIN or ``<ISIN>@<YYYYMMDD>``.
+
+    Returns
+    -------
+    tuple[str, datetime.date or None]
+        The ISIN, and the first session of the life or ``None`` for the first life.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` has a ``@`` but not a valid ``YYYYMMDD`` date after it.
+    """
+    if LIFE_SEPARATOR not in name:
+        return name, None
+    match = _LIFE.match(name)
+    try:
+        if match is None:
+            raise ValueError("no ISIN before '@' or no 8 digits after it")
+        return match["isin"], dt.datetime.strptime(match["start"], "%Y%m%d").date()
+    except ValueError as error:
+        raise ValueError(f"{name!r} is not <ISIN>@<YYYYMMDD> ({error}).") from error
+
+
+@dataclass(frozen=True, slots=True)
 class LinkOverrides:
     """
     The decisions of one override file.
@@ -52,19 +130,23 @@ class LinkOverrides:
     Attributes
     ----------
     links, rejections : tuple[IsinPair, ...]
-        Pairs to link, and candidates reviewed and not linked.
+        Pairs to link, and candidates reviewed and not linked; each side is a
+        life name (:func:`life_name`).
+    breaks : tuple[IsinBreak, ...]
+        Reviewed breaks of reused ISINs.
     sha256 : str or None
         Hash of the file read; ``None`` when building without overrides.
     """
 
     links: tuple[IsinPair, ...]
     rejections: tuple[IsinPair, ...]
+    breaks: tuple[IsinBreak, ...]
     sha256: str | None
 
     @classmethod
     def none(cls) -> Self:
         """No decisions: the result of building with ``--no-overrides``."""
-        return cls(links=(), rejections=(), sha256=None)
+        return cls(links=(), rejections=(), breaks=(), sha256=None)
 
 
 def load_link_overrides(root: Path) -> LinkOverrides:
@@ -107,8 +189,10 @@ def load_link_overrides(root: Path) -> LinkOverrides:
             f"{path}: version must be {SCHEMA_VERSION}, got {document.get('version')!r}."
         )
 
-    links = _entries(document.get("links"), "links", path)
-    rejections = _entries(document.get("rejections"), "rejections", path)
+    breaks = _breaks(document.get("breaks"), path)
+    lives = {entry.life for entry in breaks}
+    links = _entries(document.get("links"), "links", path, lives)
+    rejections = _entries(document.get("rejections"), "rejections", path, lives)
     seen: set[tuple[str, str]] = set()
     for pair in (*links, *rejections):
         key = (pair.from_isin, pair.to_isin)
@@ -116,11 +200,39 @@ def load_link_overrides(root: Path) -> LinkOverrides:
             raise OverridesFormatError(f"{path}: {key[0]} -> {key[1]} is decided twice.")
         seen.add(key)
     return LinkOverrides(
-        links=links, rejections=rejections, sha256=hashlib.sha256(raw).hexdigest()
+        links=links,
+        rejections=rejections,
+        breaks=breaks,
+        sha256=hashlib.sha256(raw).hexdigest(),
     )
 
 
-def _entries(value: object, section: str, path: Path) -> tuple[IsinPair, ...]:
+def _breaks(value: object, path: Path) -> tuple[IsinBreak, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise OverridesFormatError(f"{path}: 'breaks' must be a list.")
+    breaks: list[IsinBreak] = []
+    for index, entry in enumerate(value):
+        where = f"{path}: breaks[{index}]"
+        if not isinstance(entry, dict) or set(entry) != _BREAK_KEYS:
+            raise OverridesFormatError(f"{where} must have exactly 'isin', 'start' and 'note'.")
+        isin, start, note = entry["isin"], entry["start"], entry["note"]
+        if not all(isinstance(item, str) and item.strip() for item in (isin, note)):
+            raise OverridesFormatError(f"{where}: 'isin' and 'note' must be non-empty text.")
+        if LIFE_SEPARATOR in isin:
+            raise OverridesFormatError(f"{where}: 'isin' is an ISIN, not a life.")
+        # YAML reads an unquoted 2010-12-21 as a date; a datetime or text is a typo.
+        if not isinstance(start, dt.date) or isinstance(start, dt.datetime):
+            raise OverridesFormatError(f"{where}: 'start' must be a date (YYYY-MM-DD).")
+        found = IsinBreak(isin.strip(), start, note.strip())
+        if any(item.life == found.life for item in breaks):
+            raise OverridesFormatError(f"{where}: {found.life} is declared twice.")
+        breaks.append(found)
+    return tuple(breaks)
+
+
+def _entries(value: object, section: str, path: Path, lives: set[str]) -> tuple[IsinPair, ...]:
     if value is None:
         return ()
     if not isinstance(value, list):
@@ -134,7 +246,14 @@ def _entries(value: object, section: str, path: Path) -> tuple[IsinPair, ...]:
         if not all(isinstance(item, str) and item.strip() for item in values.values()):
             raise OverridesFormatError(f"{where}: 'from', 'to' and 'note' must be non-empty text.")
         from_isin, to_isin = values["from"].strip(), values["to"].strip()
-        if from_isin == to_isin:
+        for side in (from_isin, to_isin):
+            try:
+                parse_life(side)
+            except ValueError as error:
+                raise OverridesFormatError(f"{where}: {error}") from error
+            if LIFE_SEPARATOR in side and side not in lives:
+                raise OverridesFormatError(f"{where}: {side} is not a life of 'breaks'.")
+        if parse_life(from_isin)[0] == parse_life(to_isin)[0]:
             raise OverridesFormatError(f"{where}: 'from' and 'to' are the same ISIN.")
         pairs.append(IsinPair(from_isin, to_isin, values["note"].strip()))
     return tuple(pairs)
