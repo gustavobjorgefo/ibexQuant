@@ -304,3 +304,34 @@ Each result is recorded as an amendment before the code depends on it.
   handle revised live bars.
 - Volume and dollar bars, other futures, intraday equities, options and the live feed
   handler are later work orders on top of I1.1–I1.17.
+
+## Amendments
+
+- **2026-12-03** — Stage 1 (reference data) settles how I1.13 and I1.14 are kept. The
+  tables named `*.csv` above are YAML documents under the overrides root, read like
+  `ticker_links.yaml` (`version: 1`, strict schema, SHA-256 of the file kept by the
+  builds that use it):
+  - `calendars/<name>.yaml`: one holiday list per calendar, in a format shared by every
+    calendar, with the range it is complete for (`complete_from`, `complete_to`).
+    `HolidayCalendar` reads any of them and raises outside that range, so a list that has
+    run out never passes for a year without holidays. `b3.yaml` holds the B3 holidays of
+    2026–2027. `anbima.yaml`, ANBIMA's national holidays of 2001–2099, is a second
+    instance of the format and the independent check of the B3 list: every ANBIMA holiday
+    on a weekday is a B3 holiday. Nothing is derived from it in this work order (a
+    business-day convention for the CDI belongs to the consumer that needs it).
+  - `intraday/trading_hours.yaml`: the regimes of each product group, back to back, and
+    the exceptions of single sessions in the same file (no separate
+    `session_exceptions` table). The regimes start on 2026-03-09, before the first
+    session collected. B3's *Ofícios Circulares* give the start of the closing call, not
+    its end: `closing_call_end` is 18:30, observed in the trades (the call executes from
+    18:30:00 to 18:31:28), and says so in the regime's notes.
+  - `intraday/coverage_gaps.yaml`: only the reasons of the known gaps. Whether a session
+    is covered (I1.12) is computed by the build from the files it found, so a new gap
+    shows up without anyone recording it.
+  - `futures/contract_specs.yaml`: the versioned specification of I1.14. When the 15th of
+    the month is a Sunday, the two Wednesdays are equally near and B3 takes the later one
+    (WING26 expired on 2026-02-18).
+- **2026-12-03** — Not in the grid, by scope: the equities market, its closing auction
+  (whose last prints can come minutes after the nominal close) and its after-market. The
+  grid covers the index futures of this work order; the equities intraday work order adds
+  its own group to `trading_hours.yaml`.
