@@ -368,6 +368,7 @@ class SecurityMaster:
         if "life" not in table.columns:
             table = table.assign(life=table["isin"])
         self._table: pd.DataFrame = table.reset_index(drop=True)
+        self._starts: pd.DataFrame | None = None
 
     @classmethod
     def load(cls, store: DataStore) -> Self:
@@ -432,6 +433,45 @@ class SecurityMaster:
             raise SecurityNotFoundError(f"Unknown security {security_id}.")
         return rows.sort_values(["first_session", "ticker"]).reset_index(drop=True)
 
+    def lives(self, isins: pd.Series, sessions: pd.Series) -> pd.Series:
+        """
+        Return the life of each ISIN on each session (rule 0).
+
+        An ISIN without breaks has one life, itself. With breaks, the life of a
+        session is the latest life that started on or before it; a session
+        before the ISIN's first trade belongs to its first life.
+
+        Parameters
+        ----------
+        isins, sessions : pandas.Series
+            Aligned: one ISIN and one session per element.
+
+        Returns
+        -------
+        pandas.Series
+            Life names, with the index of ``isins``; missing for an unknown ISIN.
+        """
+        return self._locate(isins, sessions)["life"]
+
+    def security_ids(self, isins: pd.Series, sessions: pd.Series) -> pd.Series:
+        """
+        Return the ``security_id`` of each ISIN on each session.
+
+        The identifier of the life in force (:meth:`lives`); without breaks it
+        is the same for every session of an ISIN.
+
+        Parameters
+        ----------
+        isins, sessions : pandas.Series
+            Aligned: one ISIN and one session per element.
+
+        Returns
+        -------
+        pandas.Series
+            Identifiers, with the index of ``isins``; missing for an unknown ISIN.
+        """
+        return self._locate(isins, sessions)["security_id"]
+
     def ticker_at(self, security_id: str, as_of: DateLike) -> str:
         """
         Return the round-lot ticker of ``security_id`` on ``as_of``.
@@ -454,6 +494,55 @@ class SecurityMaster:
         if rows.empty:
             raise SecurityNotFoundError(f"{security_id} had no round-lot listing on {day.date()}.")
         return str(rows.sort_values("first_session").iloc[-1]["ticker"])
+
+    # --- Lives ---
+
+    def _locate(self, isins: pd.Series, sessions: pd.Series) -> pd.DataFrame:
+        starts = self._life_starts()
+        isin = isins.astype(str).to_numpy()
+        first = starts.drop_duplicates("isin").set_index("isin")
+        located = first.reindex(isin)[["life", "security_id"]].reset_index(drop=True)
+        broken = starts["isin"].duplicated(keep=False)
+        several = pd.Series(isin).isin(set(starts.loc[broken, "isin"]))
+        if several.any():
+            query = pd.DataFrame(
+                {
+                    "isin": isin[several.to_numpy()],
+                    "session": pd.to_datetime(sessions.to_numpy()[several.to_numpy()]).astype(
+                        "datetime64[ns]"
+                    ),
+                    "order": several[several].index,
+                }
+            )
+            dated = query[query["session"].notna()].sort_values("session")
+            found = pd.merge_asof(
+                dated,
+                starts[broken].rename(columns={"first_session": "session"}),
+                on="session",
+                by="isin",
+                direction="backward",
+            ).dropna(subset=["life"])
+            located.loc[found["order"], ["life", "security_id"]] = found[
+                ["life", "security_id"]
+            ].to_numpy()
+        located.index = isins.index
+        return located.astype("string")
+
+    def _life_starts(self) -> pd.DataFrame:
+        """First session of each life, with its identifier, in time order."""
+        if self._starts is None:
+            self._starts = (
+                self._table.groupby(["isin", "life", "security_id"], observed=True)[
+                    "first_session"
+                ]
+                .min()
+                .reset_index()
+                .astype({"isin": str, "life": str, "security_id": str})
+                .astype({"first_session": "datetime64[ns]"})
+                .sort_values(["first_session", "isin"], kind="stable")
+                .reset_index(drop=True)
+            )
+        return self._starts
 
 
 # --- Inputs ---

@@ -132,14 +132,12 @@ def read_traded_values(store: DataStore, master: SecurityMaster) -> TradedValues
     calendar = pd.DatetimeIndex(rows["session_date"].unique()).sort_values()
 
     round_lot = rows[rows["market_type"] == ROUND_LOT_MARKET]
-    table = master.table
-    security_of = dict(
-        zip(table["isin"].astype(str), table["security_id"].astype(str), strict=True)
-    )
+    sessions = pd.to_datetime(round_lot["session_date"]).astype("datetime64[ns]")
     traded = pd.DataFrame(
         {
-            "session_date": pd.to_datetime(round_lot["session_date"]).astype("datetime64[ns]"),
-            "security_id": round_lot["isin"].astype(str).map(security_of),
+            "session_date": sessions,
+            # By session: a reused ISIN belongs to one security per life (ADR 0012, rule 0).
+            "security_id": master.security_ids(round_lot["isin"], sessions).astype(object),
             "traded_value": round_lot["traded_value_brl"].astype("float64"),
             "eligible": round_lot["specification"]
             .astype(str)

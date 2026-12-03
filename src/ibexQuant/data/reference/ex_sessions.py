@@ -18,7 +18,9 @@ Contract
 - When two tickers of one ISIN traded on one session, the row with the
   larger volume represents the session (as in ADR 0012, H2.14).
 - A *run* is a stretch of consecutive traded sessions of one ISIN under one
-  distribution number. Every run after an ISIN's first is an ex-session.
+  distribution number. Every run after the first of an ISIN's life is an
+  ex-session: when the rows carry a ``life`` (ADR 0012, rule 0), the first
+  session of a new life starts a new history and is not an ex-session.
 - Matching never guesses: an event is ``matched`` to one ex-session,
   ``no_ex_session`` when its ISIN traded on both sides of the data-com under
   one number, or ``not_traded`` when the trading history cannot place it.
@@ -55,6 +57,7 @@ BAR_COLUMNS: Final[tuple[str, ...]] = (
 
 RUN_COLUMNS: Final[tuple[str, ...]] = (
     "isin",
+    "life",
     "distribution_number",
     "first_session",
     "last_session",
@@ -76,6 +79,7 @@ EX_SESSION_COLUMNS: Final[tuple[str, ...]] = (
 MATCH_COLUMNS: Final[tuple[str, ...]] = ("outcome", "ex_session")
 _RUN_DTYPES: Final[dict[str, str]] = {
     "isin": "str",
+    "life": "str",
     "distribution_number": "int64",
     "first_session": "datetime64[ns]",
     "last_session": "datetime64[ns]",
@@ -103,7 +107,8 @@ def distribution_runs(bars: pd.DataFrame) -> pd.DataFrame:
     Parameters
     ----------
     bars : pandas.DataFrame
-        Rows of ``bars_daily`` with at least :data:`BAR_COLUMNS`.
+        Rows of ``bars_daily`` with at least :data:`BAR_COLUMNS`, and
+        optionally ``life`` (the ISIN when absent).
 
     Returns
     -------
@@ -115,14 +120,15 @@ def distribution_runs(bars: pd.DataFrame) -> pd.DataFrame:
     sessions = _sessions(bars)
     if sessions.empty:
         return pd.DataFrame({name: pd.Series(dtype=dtype) for name, dtype in _RUN_DTYPES.items()})
-    isin = sessions["isin"]
+    life = sessions["life"]
     number = sessions["distribution_number"]
-    starts = (isin != isin.shift()) | (number != number.shift())
+    starts = (life != life.shift()) | (number != number.shift())
     run_id = starts.cumsum()
     grouped = sessions.groupby(run_id, sort=False)
     runs = pd.DataFrame(
         {
             "isin": grouped["isin"].first(),
+            "life": grouped["life"].first(),
             "distribution_number": grouped["distribution_number"].first().astype("int64"),
             "first_session": grouped["session_date"].first(),
             "last_session": grouped["session_date"].last(),
@@ -157,7 +163,7 @@ def ex_sessions_from_runs(runs: pd.DataFrame) -> pd.DataFrame:
     if runs.empty:
         return pd.DataFrame({name: pd.Series(dtype=object) for name in EX_SESSION_COLUMNS})
     previous = runs.shift()
-    changed = runs["isin"] == previous["isin"]
+    changed = runs["life"] == previous["life"]
     ex = pd.DataFrame(
         {
             "isin": runs["isin"],
@@ -308,8 +314,9 @@ def match_by_ratio(
 
 def _sessions(bars: pd.DataFrame) -> pd.DataFrame:
     isin = bars["isin"].astype(str)
+    life = bars["life"].astype(str) if "life" in bars.columns else isin
     keep = (bars["market_type"] == ROUND_LOT) & isin.str[6:8].isin(SKELETON_TYPES)
-    rows = bars.loc[keep, list(BAR_COLUMNS)].assign(isin=isin[keep])
+    rows = bars.loc[keep, list(BAR_COLUMNS)].assign(isin=isin[keep], life=life[keep])
     rows = rows.sort_values(
         ["isin", "session_date", "volume_shares"], ascending=[True, True, False], kind="stable"
     )
@@ -342,7 +349,8 @@ def _asof(events: pd.DataFrame, runs: pd.DataFrame, on: str) -> pd.DataFrame:
 
 
 def _next_runs(runs: pd.DataFrame) -> pd.DataFrame:
-    following = runs["first_session"].shift(-1).where(runs["isin"].shift(-1) == runs["isin"])
+    # The next run of the same life: a new life is not the ex-session of the old one.
+    following = runs["first_session"].shift(-1).where(runs["life"].shift(-1) == runs["life"])
     return pd.DataFrame({"next_first_session": following.to_numpy()}, index=range(len(runs)))
 
 

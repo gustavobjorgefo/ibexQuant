@@ -275,9 +275,12 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
         accepted ex-session is a conflict.
     """
     bars = _load_bars(store)
+    securities = SecurityMaster.load(store)
+    master = securities.table
+    # A reused ISIN starts a new history at its break (ADR 0012, rule 0).
+    bars["life"] = securities.lives(bars["isin"], bars["session_date"]).fillna(bars["isin"])
     runs = distribution_runs(bars)
     calendar = pd.DatetimeIndex(np.sort(bars["session_date"].unique()))
-    master = SecurityMaster.load(store).table
     locator = IsinLocator(master)
 
     snapshots = snapshot_folders(store)
@@ -308,7 +311,6 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
         ignore_index=True,
     )
 
-    security_of = dict(zip(master["isin"], master["security_id"], strict=False))
     opposed = events[events["opposed"]]
     ex, inferred = _explain(
         ex,
@@ -326,8 +328,8 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
             f"({first.source}) matches no event."
         )
     ex = _accept(ex, overrides.accepted)
-    events = _finish_events(events, security_of)
-    ex = _finish_ex_sessions(ex, events, security_of)
+    events = _finish_events(events, securities)
+    ex = _finish_ex_sessions(ex, events, securities)
     unresolved = pd.concat(
         [frame for frame in (unresolved_listed, unresolved_fre, unplaced_fre) if not frame.empty]
         or [pd.DataFrame(columns=list(UNRESOLVED_COLUMNS))],
@@ -656,11 +658,13 @@ def _explain(
 # --- Finishing ---
 
 
-def _finish_events(events: pd.DataFrame, security_of: dict[str, str]) -> pd.DataFrame:
+def _finish_events(events: pd.DataFrame, securities: SecurityMaster) -> pd.DataFrame:
     rejected = events["rejected"].fillna(False).astype(bool)
     opposed = events["opposed"].fillna(False).astype(bool)
     events = events.reindex(columns=[*EVENT_COLUMNS, "anchor_date"]).copy()
-    events["security_id"] = events["isin"].map(security_of).fillna("")
+    events["security_id"] = (
+        securities.security_ids(events["isin"], events["anchor_date"]).fillna("").astype(str)
+    )
     events["status"] = np.select(
         [
             rejected,
@@ -698,14 +702,14 @@ def _finish_events(events: pd.DataFrame, security_of: dict[str, str]) -> pd.Data
 
 
 def _finish_ex_sessions(
-    ex: pd.DataFrame, events: pd.DataFrame, security_of: dict[str, str]
+    ex: pd.DataFrame, events: pd.DataFrame, securities: SecurityMaster
 ) -> pd.DataFrame:
     placed = events[events["ex_session"].notna()]
     ids = placed.groupby(["isin", "ex_session"])["event_id"].agg(",".join)
     keys = pd.MultiIndex.from_arrays([ex["isin"], ex["session_date"]])
     ex = ex.assign(
-        security_id=ex["isin"].map(security_of).fillna(""),
-        event_ids=ids.reindex(keys).fillna("").to_numpy(),
+        security_id=securities.security_ids(ex["isin"], ex["session_date"]).fillna("").astype(str),
+        event_ids=ids.reindex(keys).astype(object).fillna("").to_numpy(),
     )
     return ex[list(EX_SESSION_TABLE_COLUMNS)].reset_index(drop=True)
 

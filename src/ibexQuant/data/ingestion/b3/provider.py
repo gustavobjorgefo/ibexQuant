@@ -293,18 +293,19 @@ class B3Provider(MarketDataProvider):
         from ibexQuant.data.adjustment import adjust, read_adjustment_factors
 
         if "security_id" not in rows:
-            rows = rows.assign(security_id=rows["isin"].map(self._security_of_isin()))
+            rows = rows.assign(security_id=self._security_ids(rows))
         factors = read_adjustment_factors(self._store)
         self._warn_unexplained_jumps(rows, first, last)
         frame = rows.rename(columns={"volume_shares": "volume"})
         frame = adjust(frame, factors, anchor, mode)
         return frame.rename(columns={"volume": "volume_shares"})
 
-    def _security_of_isin(self) -> dict[str, str]:
+    def _security_ids(self, rows: pd.DataFrame) -> pd.Series:
+        """The ``security_id`` of each row, by ISIN and session (ADR 0012, rule 0)."""
         from ibexQuant.data.reference import SecurityMaster
 
-        table = SecurityMaster.load(self._store).table
-        return dict(zip(table["isin"].astype(str), table["security_id"].astype(str), strict=True))
+        master = SecurityMaster.load(self._store)
+        return master.security_ids(rows["isin"], rows["session_date"]).astype(object)
 
     def _warn_unexplained_jumps(
         self, rows: pd.DataFrame, first: pd.Timestamp, last: pd.Timestamp
@@ -369,19 +370,16 @@ class B3Provider(MarketDataProvider):
         """Read every round-lot listing of each security, labelled as asked."""
         round_lot = self._round_lot_master()
         members = round_lot[round_lot["security_id"].isin(label_of_security)]
-        label_of: dict[tuple[str, str], str] = {
-            (str(ticker), str(isin)): label_of_security[str(security)]
-            for ticker, isin, security in zip(
-                members["ticker"], members["isin"], members["security_id"], strict=True
-            )
-        }
-        wanted = sorted({ticker for ticker, _ in label_of})
+        wanted = sorted(set(members["ticker"].astype(str)))
         rows = self._read(wanted, first, last)
-        keys = list(zip(rows["ticker"].astype(str), rows["isin"].astype(str), strict=True))
-        labels = pd.Series([label_of.get(key) for key in keys], index=rows.index, dtype="object")
-        rows = rows.assign(
-            label=labels, security_id=labels.map(self._security_by_label(label_of_security))
-        ).dropna(subset=["label"])
+        # Each row's security by ISIN and session, so that the old life of a reused
+        # ISIN under the same ticker is not read as the new one (ADR 0012, rule 0).
+        own = members[["ticker", "isin"]].astype(str).drop_duplicates()
+        rows = rows.merge(own, on=["ticker", "isin"], how="inner")
+        security = self._security_ids(rows)
+        rows = rows.assign(label=security.map(label_of_security), security_id=security).dropna(
+            subset=["label"]
+        )
         # A security trading under two tickers on one session (a change of ticker
         # with the same ISIN): the more traded row represents the session.
         rows = rows.sort_values("volume_shares", ascending=False, kind="stable")
@@ -395,10 +393,6 @@ class B3Provider(MarketDataProvider):
 
         table = SecurityMaster.load(self._store).table
         return table[table["market_type"] == ROUND_LOT_MARKET]
-
-    @staticmethod
-    def _security_by_label(security_of: dict[str, str]) -> dict[str, str]:
-        return {ticker: security for security, ticker in security_of.items()}
 
     def _read(self, tickers: list[str], first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
         """Read the partitions that overlap ``[first, last]``, round lot only."""

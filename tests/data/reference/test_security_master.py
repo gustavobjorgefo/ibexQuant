@@ -612,6 +612,25 @@ def test_a_master_without_lives_is_compared_by_isin(tmp_path: Path) -> None:
     assert [moved.sessions for moved in summary.identifier_changes.moved] == [3]
 
 
+def test_lives_and_identifiers_follow_the_session(tmp_path: Path) -> None:
+    store = dormant_market(tmp_path)
+    build_with(
+        store,
+        tmp_path,
+        BREAK + f"links:\n  - {{from: {PNB}, to: {NEW_LIFE}, note: PNB became PN}}\n",
+    )
+    master = SecurityMaster.load(store)
+    isins = pd.Series([OLD_PN, OLD_PN, OLD_PN, OLD_PN, PNB, "BRNONEACNOR0"], index=list("abcdef"))
+    days = pd.Series(
+        pd.to_datetime(["2024-01-03", "2024-01-08", "2024-01-12", None, "2024-01-03", None])
+    )
+    lives = master.lives(isins, days)
+    assert lives.index.tolist() == list("abcdef")
+    assert lives.tolist()[:5] == [OLD_PN, OLD_PN, NEW_LIFE, OLD_PN, PNB]
+    assert pd.isna(lives["f"])
+    assert master.security_ids(isins, days).tolist()[:5] == [OLD_PN, OLD_PN, PNB, OLD_PN, PNB]
+
+
 def test_two_lives_of_one_isin_are_never_candidates(tmp_path: Path) -> None:
     store = dormant_market(tmp_path)
     build_with(store, tmp_path, BREAK)
