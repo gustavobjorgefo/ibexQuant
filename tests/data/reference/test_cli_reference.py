@@ -57,6 +57,41 @@ def test_build_without_overrides(store: DataStore, capsys: pytest.CaptureFixture
     assert "built without overrides" in out
 
 
+def test_build_prints_breaks_and_moved_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = DataStore.initialize(tmp_path / "reused")
+    days = ("20240102", "20240103", "20240104", "20240105")
+    old, other, filler = isin("ELPL", "ACNPR"), isin("ELPL", "ACNPB"), isin("PETR")
+    details = [
+        detail(session=days[0], ticker="ELPL4", isin=old),
+        detail(session=days[3], ticker="ELPL4", isin=old),
+        *[detail(session=day, ticker="ELPL6", isin=other) for day in days[:2]],
+        *[detail(session=day, ticker="PETR3", isin=filler) for day in days],
+    ]
+    write_zip(store.raw("b3", "cotahist"), 2024, lines_for(2024, details))
+    build_bars_daily(store)
+    monkeypatch.setenv(DATA_ROOT_ENV_VAR, str(store.root))
+    monkeypatch.setattr(config_module, "default_config_path", lambda: tmp_path / "absent.toml")
+    main(["data", "build", "security-master", "--no-overrides"])
+    capsys.readouterr()
+
+    folder = tmp_path / "overrides"
+    folder.mkdir()
+    (folder / "ticker_links.yaml").write_text(
+        f"version: 1\nbreaks:\n  - {{isin: {old}, start: 2024-01-05, note: reused}}\n"
+        f"links:\n  - {{from: {other}, to: {old}@20240105, note: moved}}\n",
+        encoding="utf-8",
+    )
+    use_overrides(monkeypatch, folder)
+    assert main(["data", "build", "security-master"]) == EXIT_OK
+
+    out = capsys.readouterr().out
+    assert f"1 session(s) 2024-01-05..2024-01-05: {old} -> {other}" in out
+    assert f"break {old}@20240105: 1 session(s) before, 1 from 2024-01-05" in out
+    assert f"review, names an ISIN with breaks: links: {other} -> {old}@20240105" in out
+
+
 def test_build_with_overrides(
     store: DataStore,
     tmp_path: Path,

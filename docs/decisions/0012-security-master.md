@@ -1,6 +1,6 @@
 # 0012 — Security master
 
-- Status: Accepted
+- Status: Accepted; amendment of 2026-12-02 accepted on 2026-12-03 (WO-0005)
 - Date: 2026-11-10
 - Phase: H2
 
@@ -61,8 +61,10 @@ registration forms (FCA) from 2010 to 2026.
   one `(ticker, isin, market_type)` in `bars_daily`, both cash markets.
   Spans are joined into securities by:
   1. **Same ISIN** — spans that share an ISIN are one security
-     (link rule `same_isin`). Covers the 1998 format change, BDR and fund
-     ticker changes, and the odd-lot ticker (`PETR4F`) of each share.
+     (link rule `same_isin`), within one life of the ISIN when a
+     reviewed break cuts it (amendment of 2026-12-02). Covers the 1998
+     format change, BDR and fund ticker changes, and the odd-lot ticker
+     (`PETR4F`) of each share.
   2. **Internal code to ISIN** — a pre-1995 code (not a valid ISIN) is
      linked to the ISIN its round-lot ticker carries next, when there is
      exactly one such ISIN (`internal_code`). No gap limit: illiquid shares
@@ -142,7 +144,7 @@ registration forms (FCA) from 2010 to 2026.
 
   Both ISINs must exist in the spans, `to` must start after `from` ends, and
   every entry needs a `note`. An entry that breaks a rule is an error, never
-  skipped.
+  skipped. The file also takes `breaks:` (amendment of 2026-12-02).
 
 ### Identifiers
 
@@ -151,7 +153,9 @@ registration forms (FCA) from 2010 to 2026.
   from `raw/` plus the overrides, so the master can be rebuilt anywhere and
   always gives the same identifiers (0010, H0.5); no hidden registry is
   kept. It changes only when a new link adds an earlier span to a security;
-  every build reports those changes against the previous master.
+  every build reports those changes against the previous master. A life
+  started by a break is named `<ISIN>@<YYYYMMDD>` (amendment of
+  2026-12-02).
 
 ### Output and access
 
@@ -169,7 +173,8 @@ registration forms (FCA) from 2010 to 2026.
     listing — no review needed);
   - `security_master.json`: counts, pending candidates, identifier changes,
     and the SHA-256 of every input (the bars manifest, each FCA ZIP, the
-    overrides file).
+    overrides file). Breaks add a `life` column and two report sections
+    (amendment of 2026-12-02).
 - **H2.13 — `SecurityMaster`.** Loads the tables and answers:
   - `resolve(ticker, as_of)` → the `security_id` of the span carrying that
     ticker on that date; outside every span of the ticker, an error;
@@ -236,3 +241,82 @@ registration forms (FCA) from 2010 to 2026.
   ratios) are left to H3, which reads the master.
 - The provider keeps the shared `MarketDataProvider` contract: tickers in,
   tickers out.
+
+## Amendments
+
+### 2026-12-02 — Breaks: a reused ISIN starts a new security (Accepted 2026-12-03, WO-0005, P13)
+
+Rule 1 of H2.4 assumed that an ISIN names one security for its whole life. B3 sometimes
+gives a dormant ISIN to a new listing, and rule 1 then joins two securities that never
+coexisted, with years without trades between them and prices in another scale.
+
+| Finding | Evidence | Decision |
+|---|---|---|
+| `ELPL4` traded on `BRELPLACNPR6` until 2006-08-17 (close 0.10147). On 2010-12-21 the PNA shares were converted into PNB, the PNB were renamed plain preferred shares and began trading as `ELPL4` on the same dormant ISIN, opening at 30.45: ×300 after 1,069 sessions without trades | COTAHIST; Eletropaulo's material fact of 2010-12-02 and the EGM of 2010-12-20 | H2.4, rule 0 |
+| `BRDT3` traded on `BRBRDTACNOR1` until 2003-01-07; the IPO of 2017-12-15 reused the ISIN, opening ×370 after 3,700 sessions | COTAHIST | H2.4, rule 0 |
+| `PCAR4` on `BRPCARACNPR0`: 428 sessions without trades (2009-07-06 to 2011-04-01), then ×1.72, an IBOV member. Candidate, under review | COTAHIST | H2.4, rule 0 |
+| Of the 472 unexplained jumps of the ledger (0013, H3.6), 174 follow at least 63 sessions without trades of the ISIN; most are illiquid shares of 1994–2009 that came back from a suspension, not new securities | Ledger build of 2026-12-02 | H2.7 (no automatic break) |
+| Because the old and the new life are one `security_id`, the engine of 0017 held the old position across the gap, and the universe (0015) recorded no exit for the old life | Notebook 0003; ADR 0017 | H2.11, H2.12 |
+
+**H2.4, rule 0 — Breaks.** Before spans are joined, an ISIN with a reviewed break is cut
+at the break's `start`: the sessions before it belong to the earlier life, the sessions
+from it on to a new life. Every span of the ISIN (round lot and odd lot) is cut at the
+same session, so one `(ticker, isin, market_type)` can now give two spans. Rules 1 to 4
+then treat each life as a separate ISIN: rule 1 joins spans within a life only; a new
+life can be a rule-3 candidate and can be linked by an override; H2.5 still holds. An
+ISIN can have several breaks. A break is never derived from the data (H2.7): a long
+silence followed by a jump is also what a suspension looks like.
+
+**H2.10 — `breaks:`.**
+
+```yaml
+breaks:
+  - isin: BRELPLACNPR6
+    start: 2010-12-21   # first session of the new life
+    note: PNA converted into PNB, PNB renamed PN and moved to the dormant PN ISIN
+```
+
+`isin`, `start` and `note` are required. The build stops, naming the entry, when:
+
+- `start` is not a session on which a span of the ISIN traded;
+- the ISIN traded on the session before `start` (the break must follow at least one
+  session without trades of the ISIN);
+- two entries have the same `isin` and `start`.
+
+`links:` and `rejections:` name a life as `<ISIN>@<YYYYMMDD>`; a plain ISIN names its
+first life. The summary lists every `links:` or `rejections:` entry that names an ISIN with
+breaks, so an entry written before the break is reviewed again.
+
+**H2.11 — Identifiers of a life.** The earlier life keeps its identifier. A new life
+whose span founds its security gets `<ISIN>@<YYYYMMDD>`, with the date of its first
+session (`BRBRDTACNOR1@20171215`). A link that adds an earlier span to a new life follows
+the rule as before: the earliest span founds the security (a link from `ELPL6` gives
+the new `ELPL4` the founding ISIN of `ELPL6`). The identifier is still derived from `raw/`
+plus the overrides (0010, H0.5).
+
+**H2.12 — Tables and report.**
+
+- `security_master.parquet` gains `life`: the ISIN for its first life, `<ISIN>@<YYYYMMDD>`
+  for a life started by a break. `(ticker, life, market_type)` identifies a span.
+- `security_master.json` gains `breaks` (each break with the sessions of the ISIN before
+  and after it) and, in `identifier_changes`, the sessions that moved between identifiers
+  against the previous master: `old_id`, `new_id`, first and last session, number of
+  sessions. The build summary prints both.
+- Candidates for a break are not listed by the master, which sees no prices across the
+  gap: the review of unexplained jumps (0013, amendment of 2026-12-02) lists the jumps
+  that follow at least 63 sessions without trades.
+
+**Alternatives considered.**
+
+- **Automatic break above a minimum silence.** Rejected: of 174 jumps after 63 or more
+  silent sessions, most are suspensions of one security, and a wrong break cuts one
+  holder's position in two, as a wrong link merges two companies (H2.7).
+- **An event in the ledger.** Rejected: an event adjusts prices within one security; it
+  cannot end one identity and start another, nor create the exit of the old life.
+- **A new opaque identifier for the new life.** Rejected for the reasons of H2.11; the
+  date suffix is derived from `raw/` and reads as what it is.
+
+**Consequences.** Sessions of a broken ISIN move to a new `security_id`, and the old life
+ends on its last session, where the universe (0015, H5.8) can record an exit. Consumers
+that keep identifiers across builds read `identifier_changes` (0016, amendment of
+2026-12-02).

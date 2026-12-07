@@ -115,9 +115,17 @@ class IsinLocator:
 
     def __init__(self, master: pd.DataFrame) -> None:
         round_lot = master[master["market_type"] == ROUND_LOT]
+        # One interval per life, not per ISIN: a reused ISIN (ADR 0012, rule 0) is
+        # not in force between its lives, when its chain trades under another ISIN.
+        lives = round_lot["life"] if "life" in round_lot else round_lot["isin"]
         intervals = (
-            round_lot.groupby(["security_id", "isin"], observed=True)
-            .agg(first=("first_session", "min"), last=("last_session", "max"))
+            round_lot.assign(life=lives)
+            .groupby(["security_id", "life"], observed=True)
+            .agg(
+                isin=("isin", "first"),
+                first=("first_session", "min"),
+                last=("last_session", "max"),
+            )
             .reset_index()
             .sort_values(["security_id", "first"])
         )
@@ -125,9 +133,12 @@ class IsinLocator:
             str(security): group.reset_index(drop=True)
             for security, group in intervals.groupby("security_id", sort=False)
         }
-        self._by_isin: dict[str, str] = dict(
-            zip(round_lot["isin"].astype(str), round_lot["security_id"].astype(str), strict=True)
-        )
+        # A reused ISIN (ADR 0012, rule 0) belongs to one security per life.
+        self._by_isin: dict[str, set[str]] = {}
+        for isin, security in zip(
+            round_lot["isin"].astype(str), round_lot["security_id"].astype(str), strict=True
+        ):
+            self._by_isin.setdefault(isin, set()).add(security)
         self._isins: np.ndarray = np.array(sorted(self._by_isin))
         with_cnpj = round_lot[round_lot["cnpj"].fillna("").astype(str) != ""]
         self._by_cnpj: dict[str, set[str]] = {}
@@ -143,7 +154,7 @@ class IsinLocator:
         for isin in self._isins[start:]:
             if not isin.startswith(prefix):
                 break
-            found.add(self._by_isin[isin])
+            found |= self._by_isin[isin]
         return found
 
     def isins_of_cnpj(self, cnpj: str) -> set[str]:

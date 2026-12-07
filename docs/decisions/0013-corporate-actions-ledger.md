@@ -1,6 +1,6 @@
 # 0013 — Corporate actions ledger
 
-- Status: Accepted
+- Status: Accepted; amendment of 2026-12-02 accepted on 2026-12-03 (WO-0005)
 - Date: 2026-11-14
 - Phase: H3
 
@@ -148,7 +148,9 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   - `unexplained` — no event matches and `r` is within [0.7, 1.4]: a small
     event the sources do not describe (a dividend of a delisted issuer, a
     subscription). Not adjusted, counted per year in the summary;
-  - `accepted` — reviewed and marked in the overrides as needing no event.
+  - `accepted` — reviewed and marked in the overrides as needing no event;
+  - `conflict` — share events of opposite direction (amendment of
+    2026-12-02).
 
 ### Between securities
 
@@ -175,7 +177,8 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   of one ISIN, ex-date and type are matched one to one by amount, within
   0.5% for cash and 1% for share ratios; the higher-priority source wins and
   the others are kept as confirmations. Amounts that differ beyond the
-  tolerance are written to the conflicts table with both values, and the
+  tolerance are written to the conflicts table with both values (opposite
+  directions: amendment of 2026-12-02), and the
   higher-priority one is used. `b3_listed` snapshots are merged by keeping
   every event ever seen; an event whose amount changed between snapshots
   keeps the latest amount, and the change is reported.
@@ -256,7 +259,7 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   ex-date, type and source), `accepted` (ex-sessions that need no event).
   Every entry has a note. A rejection or accepted ex-session that matches
   nothing stops the build, so the file never carries stale decisions.
-- **H3.12 — Command line.**
+- **H3.12 — Command line** (`review jumps`: amendment of 2026-12-02).
   - `ibexquant data build corporate-actions [--no-overrides]` builds the
     tables and prints the summary;
   - `ibexquant data review events [--status STATUS ...] [--yaml]` prints
@@ -301,3 +304,71 @@ StatusInvest snapshots and the yfinance splits of the old IBrX work.
   rule (H2.4, rule 3) does not consider them. The build reports CD
   ex-sessions that start a new ISIN, so a missed unit rename shows up here;
   a change to H2 is a separate record.
+
+## Amendments
+
+### 2026-12-02 — Conflicting directions and the P13 review (Accepted 2026-12-03, WO-0005)
+
+**H3.8 — Share events of opposite direction are a conflict.** H3.8 matched events of one
+type; two events of different types were both applied. In 2009 an OGX split appeared as a
+`SPLIT` in one reference form and as a `REVERSE_SPLIT` in another, both with ratio 100, and
+the build applied both (0016). Now, when the same-asset share events of one ISIN on one
+ex-session (`SPLIT`, `STOCK_BONUS`, `REVERSE_SPLIT`) include a `share_ratio` above 1 and
+one below 1:
+
+- none of them is applied;
+- the ex-session gets the status `conflict` (H3.6), counted in the summary;
+- each event is written to the conflicts table with `reason = opposite_direction`.
+
+A `rejections:` entry (H3.11) on the wrong event resolves it, and the remaining events
+apply as usual. A missing event shows up as a jump someone sees; an event applied twice is
+silent, so the build applies neither. (Clarified 2026-12-03, on implementation: the events of a conflict keep
+the event status `review` of H3.9, which no factor uses (H4); the ex-session's raw move stays
+in adjusted series and is counted and logged like an `unexplained_jump`; `review events` lists
+conflicts by default, and a manual event in a conflict is removed from `events:` rather than
+rejected.) Spin-offs, exchanges and conversions relate two
+ISINs (H3.7) and are outside this rule.
+
+The rule reads the ex-session, not the dates the events were declared. Events of different
+dates fall on one ex-session when the security does not trade between them: H3.3 matches
+each to the change whose previous traded session is on or before its data-com, and after a
+silence that is the same change. If they move in opposite directions, they are a conflict
+too, and are resolved like simultaneous ones. (Noted 2026-12-07 in the HQ review of
+WO-0005: SNSY3 and SNSY6, a grouping and a split declared on different dates, both on
+2020-08-19, net 0.4.)
+
+**H3.9 — Conflicts table.** `corporate_action_conflicts.parquet` gains `reason`: `amount`
+(the disagreement between sources of H3.8) or `opposite_direction`.
+
+**H3.6 — How a reviewed jump closes.** Each reviewed `unexplained_jump` ends with one of:
+
+- an event in `corporate_actions.yaml`, with a note;
+- an `accepted` entry, with the reason;
+- a break in `ticker_links.yaml` (0012, amendment of 2026-12-02): the session becomes the
+  first of a new life and leaves the skeleton of the old one.
+
+**Scope of the review (P13).** Reviewed case by case: every `unexplained_jump` of a
+security that is an `IBOV` or `IBXX` member on the session before the jump or on the
+jump's session, and every jump of the securities named in WO-0005. The others stay
+`unexplained_jump` and are accepted as a block. The list is kept in the private
+configuration with `security_id`, ticker, session, ratio, sessions without trades before
+the jump, index membership, and a mark on the jumps that follow at least 63 sessions
+without trades (candidates for a break, 0012). WO-0005's delivery report says where the
+list is, gives its counts, and maps every security named in P13 (0016) to the case-by-case
+review or to the block.
+
+The block acceptance holds for studies whose universe is `IBOV` or `IBXX` members from
+2018-01-01 on, with a warmup of at most 252 sessions. A jump reaches such a study when its
+security is a member of one of the indices on a session on or after 2018-01-01 within the
+252 sessions that follow the jump: a feature computed on that session reads the jump. No
+jump of the block may reach the study; one that does moves to the case-by-case review. A
+study with an earlier start, a longer warmup or another universe runs the check again
+before using the base.
+
+**H3.12 — The check is a command.** `ibexquant data review jumps [--index INDEX ...]
+[--start DATE] [--warmup SESSIONS] [--csv PATH]` lists every `unexplained_jump` with the
+sessions without trades before it, the break-candidate mark, membership of the indices on
+the jump, and whether and when it reaches a study of those indices from `--start` with that
+warmup (defaults: `IBOV` and `IBXX`, 2018-01-01, 252 sessions). It calls
+`ibexQuant.data.quality.review_jumps(dataset, indices, start, warmup)`, which
+returns the same table. WO-0005's delivery report gives the result for the defaults.
