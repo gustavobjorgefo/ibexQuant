@@ -69,7 +69,7 @@ resolved; when it is, the resolving record is linked here.
 | P10 | Valuation of holdings that stop trading inside an index period (delisting returns); the exits are recorded in `index_exits.parquet` (see 0015) | E1 in B1: cash at the last close ([0017](0017-backtest-engines-and-walk-forward.md)); E2 follows conversions into the security received |
 | P11 | Execution and accounting precision: adjusted prices stay at full precision for research; orders and fills use raw prices on B3's tick and lot; cash, fees and P&L in exact cents (see 0015) | Backtest engine design |
 | P12 | Price levels kept across an ex-session (targets, stops, pending orders) are rescaled by the event's factor on the ex-session (see 0016) | Backtest engine design |
-| P13 | Corporate event quality: the ledger build flags share events of opposite direction on one ex-session as a conflict; the jumps still kept raw (1997–2000, DROG3, ELPL4, PCAR4, ENEV3) are reviewed (see 0016); ELPL4 on 2010-12-21 is the ticker moving back to `BRELPLACNPR6`, silent for years at a price in another scale (see 0017) | Before the daily engine's first study |
+| P13 | Corporate event quality: the ledger build flags share events of opposite direction on one ex-session as a conflict; the jumps still kept raw (1997–2000, DROG3, ELPL4, PCAR4, ENEV3) are reviewed (see 0016); ELPL4 on 2010-12-21 is the ticker moving back to `BRELPLACNPR6`, silent for years at a price in another scale (see 0017) | Resolved by WO-0005: amendments of 2026-12-02 to [0012](0012-security-master.md), [0013](0013-corporate-actions-ledger.md) and [0016](0016-dataset-api.md) |
 | P14 | Cash yield: uninvested cash earns the CDI; the series is added to the base (see 0017) | E2 engine design |
 
 ## Roadmap

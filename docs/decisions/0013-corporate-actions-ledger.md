@@ -329,6 +329,14 @@ conflicts by default, and a manual event in a conflict is removed from `events:`
 rejected.) Spin-offs, exchanges and conversions relate two
 ISINs (H3.7) and are outside this rule.
 
+The rule reads the ex-session, not the dates the events were declared. Events of different
+dates fall on one ex-session when the security does not trade between them: H3.3 matches
+each to the change whose previous traded session is on or before its data-com, and after a
+silence that is the same change. If they move in opposite directions, they are a conflict
+too, and are resolved like simultaneous ones. (Noted 2026-12-07 in the HQ review of
+WO-0005: SNSY3 and SNSY6, a grouping and a split declared on different dates, both on
+2020-08-19, net 0.4.)
+
 **H3.9 — Conflicts table.** `corporate_action_conflicts.parquet` gains `reason`: `amount`
 (the disagreement between sources of H3.8) or `opposite_direction`.
 
