@@ -49,7 +49,7 @@ does, but *why it is not done differently*.
 | 0015 | [Point-in-time universe](0015-point-in-time-universe.md) | Accepted | H5 |
 | 0016 | [Dataset API](0016-dataset-api.md) | Accepted | H6 |
 | 0017 | [Backtest engines, walk-forward schedule and the vectorized engine](0017-backtest-engines-and-walk-forward.md) | Accepted | B1 |
-| 0020 | [Signal contract: STRATEGY → BACKTEST → EXECUTION](0020-signal-contract.md) | Proposed | — |
+| 0020 | [Signal contract: STRATEGY → BACKTEST → EXECUTION](0020-signal-contract.md) | Accepted | — |
 
 ## Pending items
 

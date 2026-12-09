@@ -1,6 +1,6 @@
 # 0020 — Signal contract: STRATEGY → BACKTEST → EXECUTION
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Phase: —
 - Work order: WO-0016
