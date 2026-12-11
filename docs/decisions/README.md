@@ -49,6 +49,7 @@ does, but *why it is not done differently*.
 | 0015 | [Point-in-time universe](0015-point-in-time-universe.md) | Accepted | H5 |
 | 0016 | [Dataset API](0016-dataset-api.md) | Accepted | H6 |
 | 0017 | [Backtest engines, walk-forward schedule and the vectorized engine](0017-backtest-engines-and-walk-forward.md) | Accepted | B1 |
+| 0019 | [Intraday futures bars from B3 trades](0019-intraday-futures-bars.md) | Accepted | I1 |
 
 ## Pending items
 
@@ -57,7 +58,7 @@ resolved; when it is, the resolving record is linked here.
 
 | #  | Pending item                                                        | Resolve in            |
 |----|---------------------------------------------------------------------|-----------------------|
-| P1 | Timestamp convention for the live engine, compatible with `Panel` (see 0002) | Live engine design |
+| P1 | Timestamp convention for the live engine, compatible with `Panel` (see 0002) | Intraday bars in I1: [0019](0019-intraday-futures-bars.md) (bar labelled by its end, clock grid); live feed in E3 |
 | P2 | `SessionsSinceLastObservation` node, exposing absence to the model (see 0003) | Phase 2 |
 | P3 | Universe module: Ibovespa composition by effective date and point-in-time liquidity filter (see 0004) | Resolved in H5: [0015](0015-point-in-time-universe.md) |
 | P4 | Unadjusted prices in `Panel` for features that are not scale invariant (see 0005) | Raw prices available through `B3Provider` (0011); adjusted alongside raw in H4 |
@@ -101,6 +102,15 @@ The B3 equities data base that replaces yfinance for long backtests (see
 | H4    | Anchored price adjustment                                     | Done        |
 | H5    | Point-in-time universe                                        | Done        |
 | H6    | `B3Dataset` API                                               | Done        |
+
+### Intraday data
+
+Intraday bars built from B3 trades, collected by `b3-data-collector` (see 0019). One
+build per instrument type, on a shared calendar, bar builder and dataset base.
+
+| Phase | Scope                                                                      | Status      |
+|-------|----------------------------------------------------------------------------|-------------|
+| I1    | WIN: 5-minute bars, intraday calendar, contract registry, continuous series | In progress |
 
 ### Backtest engines
 
