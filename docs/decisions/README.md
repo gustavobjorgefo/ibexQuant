@@ -49,6 +49,7 @@ does, but *why it is not done differently*.
 | 0015 | [Point-in-time universe](0015-point-in-time-universe.md) | Accepted | H5 |
 | 0016 | [Dataset API](0016-dataset-api.md) | Accepted | H6 |
 | 0017 | [Backtest engines, walk-forward schedule and the vectorized engine](0017-backtest-engines-and-walk-forward.md) | Accepted | B1 |
+| 0020 | [Signal contract: STRATEGY → BACKTEST → EXECUTION](0020-signal-contract.md) | Accepted | — |
 
 ## Pending items
 
@@ -71,6 +72,8 @@ resolved; when it is, the resolving record is linked here.
 | P12 | Price levels kept across an ex-session (targets, stops, pending orders) are rescaled by the event's factor on the ex-session (see 0016) | Backtest engine design |
 | P13 | Corporate event quality: the ledger build flags share events of opposite direction on one ex-session as a conflict; the jumps still kept raw (1997–2000, DROG3, ELPL4, PCAR4, ENEV3) are reviewed (see 0016); ELPL4 on 2010-12-21 is the ticker moving back to `BRELPLACNPR6`, silent for years at a price in another scale (see 0017) | Resolved by WO-0005: amendments of 2026-12-02 to [0012](0012-security-master.md), [0013](0013-corporate-actions-ledger.md) and [0016](0016-dataset-api.md) |
 | P14 | Cash yield: uninvested cash earns the CDI; the series is added to the base (see 0017) | E2 engine design |
+| P15 | Ledger of announced corporate events, so the factor of an ex-session is known before its opening (see 0020, SG1.7) | Before the first incubation of an equities strategy |
+| P16 | Signals for the position holding model, carried across sessions (see 0020, SG1.1) | First position strategy |
 
 ## Roadmap
 
