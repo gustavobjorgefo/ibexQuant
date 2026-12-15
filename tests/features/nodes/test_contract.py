@@ -1,0 +1,122 @@
+# ibexQuant\tests\features\nodes\test_contract.py
+
+"""
+Contract battery: four tests every concrete node passes (ADR 0021, D2.10).
+
+1. Lookback: on data without gaps, leading NaN == ``feature.lookback``.
+2. No look-ahead: the value at *t* does not change when the bars after *t*
+   are removed.
+3. Parity: ``evaluate_incremental`` equals ``evaluate``.
+4. Scale: with every price multiplied by a constant, an ``invariant`` node
+   keeps its output and a ``level`` node scales with it.
+
+Every concrete node class of ``ibexQuant.features.nodes`` needs at least one
+case in ``CASES``; ``test_every_node_class_has_a_case`` enforces it.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import pkgutil
+from dataclasses import dataclass
+from typing import Final, Literal
+
+import pytest
+from support.feature_panels import (
+    SESSIONS,
+    assert_frames_close,
+    leading_nan,
+    ohlcv_panel,
+    rescale_prices,
+    truncate,
+)
+
+import ibexQuant.features.nodes
+from ibexQuant.features.core import Feature, evaluate, evaluate_incremental
+from ibexQuant.features.nodes import Field
+
+SCALE_FACTOR: Final[float] = 7.3
+CUT_POSITIONS: Final[tuple[int, ...]] = (0, 1, 41, 102, 150, SESSIONS - 2)
+
+type Scale = Literal["invariant", "level"]
+
+
+@dataclass(frozen=True)
+class ContractCase:
+    """An example node and how it responds to a change of price scale."""
+
+    feature: Feature
+    scale: Scale
+
+    def __str__(self) -> str:
+        return repr(self.feature)
+
+
+CASES: Final[tuple[ContractCase, ...]] = (
+    ContractCase(Field("close"), "level"),
+    ContractCase(Field("low"), "level"),
+    ContractCase(Field("volume"), "invariant"),
+)
+
+contract_cases = pytest.mark.parametrize("case", CASES, ids=str)
+
+
+# --- Registry ---
+
+
+def _concrete_node_classes() -> set[type[Feature]]:
+    """Every non-abstract Feature subclass defined in ``ibexQuant.features.nodes``."""
+    package = ibexQuant.features.nodes
+    for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
+        importlib.import_module(module.name)
+
+    found: set[type[Feature]] = set()
+    pending: list[type[Feature]] = [Feature]
+    while pending:
+        for subclass in pending.pop().__subclasses__():
+            pending.append(subclass)
+            if subclass.__module__.startswith(package.__name__) and not inspect.isabstract(
+                subclass
+            ):
+                found.add(subclass)
+    return found
+
+
+def test_every_node_class_has_a_case() -> None:
+    covered = {type(case.feature) for case in CASES}
+    missing = sorted(cls.__qualname__ for cls in _concrete_node_classes() - covered)
+    assert not missing, f"Add contract cases for: {missing}"
+
+
+# --- The four tests ---
+
+
+@contract_cases
+def test_lookback_equals_leading_nan(case: ContractCase) -> None:
+    result = evaluate(case.feature, ohlcv_panel(seed=1))
+    assert leading_nan(result) == [case.feature.lookback] * result.shape[1]
+
+
+@contract_cases
+def test_value_at_t_ignores_later_bars(case: ContractCase) -> None:
+    panel = ohlcv_panel(seed=2, gaps=True, mask=True)
+    full = evaluate(case.feature, panel)
+    for position in CUT_POSITIONS:
+        truncated = evaluate(case.feature, truncate(panel, position))
+        assert_frames_close(truncated.iloc[[position]], full.iloc[[position]])
+
+
+@contract_cases
+def test_incremental_matches_batch(case: ContractCase) -> None:
+    panel = ohlcv_panel(seed=3, gaps=True, mask=True)
+    assert_frames_close(evaluate_incremental(case.feature, panel), evaluate(case.feature, panel))
+
+
+@contract_cases
+def test_declared_scale_behaviour(case: ContractCase) -> None:
+    panel = ohlcv_panel(seed=4, gaps=True, mask=True)
+    expected = evaluate(case.feature, panel)
+    if case.scale == "level":
+        expected = expected * SCALE_FACTOR
+    assert_frames_close(evaluate(case.feature, rescale_prices(panel, SCALE_FACTOR)), expected)
