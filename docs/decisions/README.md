@@ -50,7 +50,7 @@ does, but *why it is not done differently*.
 | 0016 | [Dataset API](0016-dataset-api.md) | Accepted | H6 |
 | 0017 | [Backtest engines, walk-forward schedule and the vectorized engine](0017-backtest-engines-and-walk-forward.md) | Accepted | B1 |
 | 0020 | [Signal contract: STRATEGY → BACKTEST → EXECUTION](0020-signal-contract.md) | Accepted | — |
-| 0021 | [`Feature` abstraction and concrete nodes](0021-feature-abstraction.md) | Proposed | 2 |
+| 0021 | [`Feature` abstraction and concrete nodes](0021-feature-abstraction.md) | Accepted | 2 |
 
 ## Pending items
 
@@ -84,7 +84,7 @@ resolved; when it is, the resolving record is linked here.
 |-------|------------------------------------------------------|-------------|
 | 0     | Foundations and contracts                            | Done        |
 | 1     | Kernels (batch + incremental)                        | Done        |
-| 2     | `Feature` abstraction and concrete nodes             | Not started |
+| 2     | `Feature` abstraction and concrete nodes             | In progress |
 | 3     | `FeatureSet`: DAG, batch compute, cache, `to_matrix` | Not started |
 | 4     | Labels with `t1`                                     | Not started |
 | 5     | Leakage-aware validation (purging, embargo)          | Not started |

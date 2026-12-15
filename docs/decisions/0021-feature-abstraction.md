@@ -1,6 +1,6 @@
 # 0021 — `Feature` abstraction and concrete nodes
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-15
 - Phase: 2
 - Work order: WO-0009
