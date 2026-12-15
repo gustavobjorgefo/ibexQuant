@@ -60,7 +60,7 @@ resolved; when it is, the resolving record is linked here.
 | #  | Pending item                                                        | Resolve in            |
 |----|---------------------------------------------------------------------|-----------------------|
 | P1 | Timestamp convention for the live engine, compatible with `Panel` (see 0002) | Live engine design |
-| P2 | `SessionsSinceLastObservation` node, exposing absence to the model (see 0003) | Phase 2 |
+| P2 | `SessionsSinceLastObservation` node, exposing absence to the model (see 0003) | First illiquid universe that needs it ([0021](0021-feature-abstraction.md), D2.9) |
 | P3 | Universe module: Ibovespa composition by effective date and point-in-time liquidity filter (see 0004) | Resolved in H5: [0015](0015-point-in-time-universe.md) |
 | P4 | Unadjusted prices in `Panel` for features that are not scale invariant (see 0005) | Raw prices available through `B3Provider` (0011); adjusted alongside raw in H4 |
 | P5 | Backtest runner loads data from `lookback` sessions before the backtest start, using `FeatureSet.lookback` and the trading calendar (see 0008) | Resolved in B1: [0017](0017-backtest-engines-and-walk-forward.md) (`warmup` before each fold's ranges) |

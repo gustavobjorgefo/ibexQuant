@@ -259,9 +259,10 @@ fifth kind of node with a contract of its own. S002 does not need it (its univer
 liquidity filter, and liquid assets rarely have gaps). It is deferred to the first universe
 of illiquid assets that needs it, with this design note.
 
-#### D2.10 — Three contract tests for every node
+#### D2.10 — Four contract tests for every node
 
-One parametrized list of example nodes, at least one per concrete class, runs three tests:
+One parametrized list of example nodes, at least one per concrete class, runs four tests.
+Each example carries its expected scale behaviour, `invariant` or `level` (D2.17):
 
 1. **Lookback** — on data without gaps, the number of leading `NaN` equals
    `feature.lookback` (D2.1).
@@ -270,6 +271,12 @@ One parametrized list of example nodes, at least one per concrete class, runs th
    0008 (`rtol = 1e-9`, `atol = 1e-12`). This is the test WO-0009 requires: removing the bars
    after *t* does not change the value at *t*.
 3. **Parity** — `evaluate_incremental` equals `evaluate` within the same tolerance (0001, A3).
+4. **Scale** — every price field of the panel (`open`, `high`, `low`, `close`) is multiplied
+   by a constant *c* (for example 7.3) and the node is evaluated again. An example declared
+   `invariant` (returns, z-scores, ranks, F1–F3) gives the same output; one declared `level`
+   (F0, `Sma` or `Ema` over a price) gives the output multiplied by *c*; both within the
+   tolerance of 0008. This turns the review criterion of 0005, D0.3a into an automatic
+   check, without the algebra of units rejected below (D2.17).
 
 A further test fails if a concrete subclass of `Feature` is missing from the list, so a new
 node cannot skip the battery.
@@ -334,6 +341,10 @@ Not overloaded:
 | `Log(x)` with `x <= 0` | `ValueError` at evaluation, in both modes | `log_returns` rejects non-positive prices; it is a data error, and hiding it is worse than failing |
 | `NaN` in any input | `NaN` | 0003 |
 
+Failing loudly on `Log(x <= 0)` is right for historical data. Live, a bad value would stop
+the pipeline in the middle of a session, so the policy for invalid live data (`NaN` and an
+incident, for example) is a requirement of Phase 7 and E3, not of this record.
+
 #### D2.14 — Exponential nodes: one canonical `alpha`, named constructors
 
 Exponential kernels take one `alpha` in the pandas sense (0008, D1.7), but users think in
@@ -393,12 +404,21 @@ when a later event rewrites the factor. S002's price anchor is an EMA of the adj
 a price level. It is legitimate in two cases, which this record admits as exceptions:
 
 1. as an **intermediate** of a scale-invariant feature, such as the ratio `low / anchor`;
-2. as a **level consumed against the bars of the same panel**, under 0017, B1.20: a level
-   computed at *d − 1* and compared with the bars of *d* in one `total_return` panel is on
-   the same scale even on an ex-session.
+2. as a **level consumed against the bars of the same panel**, through one of the two exits
+   that exist:
+   - **E1 on the same panel**, under 0017, B1.20: a level computed at *d − 1* and compared
+     with the bars of *d* in one `total_return` panel is on the same scale even on an
+     ex-session;
+   - **a signal price**, under 0020, SG1.6: the level leaves the feature on the scale of
+     the panel it was computed on, and the strategy that produces the signal converts it to
+     the raw scale at `decision_time` with DATA's conversion functions. With the panel
+     anchored at `decision_time` the ratio is 1, but the conversion is still the producer's
+     step, never the feature's.
 
-Outside these cases D0.3a stands. Following D0.3a, each node states in its docstring whether
-it is scale invariant, and the feature catalogue carries the same field.
+Outside these cases D0.3a stands, and a level has no other way out. Following D0.3a, each
+node states in its docstring whether it is scale invariant, the feature catalogue carries the
+same field, and the scale test of D2.10 checks the declaration. 0005 carries a dated
+amendment pointing here.
 
 ### Catalogue and plan
 
@@ -470,13 +490,15 @@ The feature catalogue and the delivery report go to the private research reposit
   a strategy's parameters in the public repository.
 - **Scale invariance as a computed attribute** — a scale degree per node (prices 1, ratios
   0, `Log` requiring 0). It would catch a MACD in currency automatically, but it is a small
-  algebra of units, and F0 is the only exception so far. A possible extension (D2.17).
+  algebra of units, and F0 is the only exception so far. The scale test of D2.10 verifies
+  each declaration at the cost of one more evaluation; the computed degree remains a
+  possible extension (D2.17).
 
 ## Consequences
 
 - Features are declared, not computed: order, sharing and warm-up follow from the graph, and
   the lookback of any feature is one attribute.
-- Every node passes the same three contract tests; a node that is not registered fails the
+- Every node passes the same four contract tests; a node that is not registered fails the
   suite.
 - S002 gets F0–F3 as composed nodes, guaranteed not to look ahead, with batch and incremental
   modes equal.
@@ -485,6 +507,8 @@ The feature catalogue and the delivery report go to the private research reposit
 - Changing a kernel's output means bumping the version of every node over it.
 - Pending item P2 (`SessionsSinceLastObservation`) stays open, for the first illiquid
   universe that needs it (D2.9).
+- Phase 7 and E3 need a policy for invalid live data, where failing loudly as in D2.13
+  would stop a session.
 - Possible extensions, none scheduled: the mask as a node (D2.8), two-input time-series
   nodes with a joint observation time (D2.5), comparison nodes (D2.12), a computed scale
   degree (D2.17), and the composite state of Phase 7 (D2.6).
