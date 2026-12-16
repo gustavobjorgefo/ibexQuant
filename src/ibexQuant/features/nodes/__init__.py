@@ -14,11 +14,13 @@ contract. See ``docs/decisions/0021-feature-abstraction.md``.
 - Element-wise: :class:`Add`, :class:`Sub`, :class:`Mul`, :class:`Div`,
   :class:`Neg` (built by the operators ``+ - * /`` and unary ``-``) and
   :class:`Log`.
+- Cross-sectional: :class:`CsRank`, :class:`CsZScore`.
 """
 
 from __future__ import annotations
 
 from ibexQuant.features.nodes.arithmetic import Add, Div, Log, Mul, Neg, Sub
+from ibexQuant.features.nodes.cross_sectional import CsRank, CsZScore
 from ibexQuant.features.nodes.lags import Lag
 from ibexQuant.features.nodes.moving_averages import Ema, Sma
 from ibexQuant.features.nodes.normalization import RollingZScore
@@ -29,6 +31,8 @@ from ibexQuant.features.nodes.volatility import EwmaVolatility, HistoricalVolati
 
 __all__ = [
     "Add",
+    "CsRank",
+    "CsZScore",
     "Div",
     "Ema",
     "EwmaVolatility",

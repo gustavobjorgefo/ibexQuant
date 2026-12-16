@@ -36,6 +36,8 @@ import ibexQuant.features.nodes
 from ibexQuant.features.core import Feature, evaluate, evaluate_incremental
 from ibexQuant.features.nodes import (
     Add,
+    CsRank,
+    CsZScore,
     Div,
     Ema,
     EwmaVolatility,
@@ -108,6 +110,12 @@ CASES: Final[tuple[ContractCase, ...]] = (
     ContractCase(Log(Field("high") / Field("low")), "invariant"),
     ContractCase(Sub(Div(CLOSE, Lag(CLOSE, 5)), 1.0), "invariant"),
     ContractCase(Neg(Sma(CLOSE, 3)), "level"),
+    # Cross-sectional, with a universe mask that changes over time
+    ContractCase(CsRank(RollingSum(RETURNS, 20)), "invariant"),
+    ContractCase(CsRank(CLOSE), "invariant"),
+    ContractCase(CsZScore(RETURNS), "invariant"),
+    ContractCase(CsZScore(CLOSE / Sma(CLOSE, 10), ddof=0), "invariant"),
+    ContractCase(RollingZScore(CsRank(RETURNS), 10), "invariant"),
 )
 
 contract_cases = pytest.mark.parametrize("case", CASES, ids=str)
