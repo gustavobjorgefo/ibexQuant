@@ -35,17 +35,23 @@ from support.feature_panels import (
 import ibexQuant.features.nodes
 from ibexQuant.features.core import Feature, evaluate, evaluate_incremental
 from ibexQuant.features.nodes import (
+    Add,
+    Div,
     Ema,
     EwmaVolatility,
     Field,
     HistoricalVolatility,
     Lag,
+    Log,
     LogReturn,
+    Mul,
+    Neg,
     RollingStd,
     RollingSum,
     RollingZScore,
     SimpleReturn,
     Sma,
+    Sub,
 )
 
 SCALE_FACTOR: Final[float] = 7.3
@@ -89,6 +95,19 @@ CASES: Final[tuple[ContractCase, ...]] = (
     ContractCase(Lag(Sma(CLOSE, 5), 3), "level"),
     ContractCase(RollingZScore(CLOSE, 20), "invariant"),
     ContractCase(RollingZScore(SimpleReturn(CLOSE), 10, ddof=0), "invariant"),
+    # Element-wise, written with the operators where they exist
+    ContractCase(CLOSE + Field("open"), "level"),
+    ContractCase(Add(RETURNS, 1.0), "invariant"),
+    ContractCase(CLOSE - Lag(CLOSE, 1), "level"),
+    ContractCase(1 - SimpleReturn(CLOSE), "invariant"),
+    ContractCase(100 * RETURNS, "invariant"),
+    ContractCase(Mul(CLOSE, 2.0), "level"),
+    ContractCase(CLOSE / Sma(CLOSE, 20), "invariant"),
+    ContractCase(Field("volume") / 1_000, "invariant"),
+    ContractCase(-RETURNS, "invariant"),
+    ContractCase(Log(Field("high") / Field("low")), "invariant"),
+    ContractCase(Sub(Div(CLOSE, Lag(CLOSE, 5)), 1.0), "invariant"),
+    ContractCase(Neg(Sma(CLOSE, 3)), "level"),
 )
 
 contract_cases = pytest.mark.parametrize("case", CASES, ids=str)

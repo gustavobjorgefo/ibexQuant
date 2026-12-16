@@ -11,10 +11,14 @@ contract. See ``docs/decisions/0021-feature-abstraction.md``.
   :class:`RollingSum`, :class:`RollingStd`, :class:`HistoricalVolatility`,
   :class:`Sma`, :class:`Ema`, :class:`EwmaVolatility`, :class:`Lag`,
   :class:`RollingZScore`.
+- Element-wise: :class:`Add`, :class:`Sub`, :class:`Mul`, :class:`Div`,
+  :class:`Neg` (built by the operators ``+ - * /`` and unary ``-``) and
+  :class:`Log`.
 """
 
 from __future__ import annotations
 
+from ibexQuant.features.nodes.arithmetic import Add, Div, Log, Mul, Neg, Sub
 from ibexQuant.features.nodes.lags import Lag
 from ibexQuant.features.nodes.moving_averages import Ema, Sma
 from ibexQuant.features.nodes.normalization import RollingZScore
@@ -24,15 +28,21 @@ from ibexQuant.features.nodes.source import Field
 from ibexQuant.features.nodes.volatility import EwmaVolatility, HistoricalVolatility
 
 __all__ = [
+    "Add",
+    "Div",
     "Ema",
     "EwmaVolatility",
     "Field",
     "HistoricalVolatility",
     "Lag",
+    "Log",
     "LogReturn",
+    "Mul",
+    "Neg",
     "RollingStd",
     "RollingSum",
     "RollingZScore",
     "SimpleReturn",
     "Sma",
+    "Sub",
 ]

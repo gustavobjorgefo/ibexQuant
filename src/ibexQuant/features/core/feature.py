@@ -52,6 +52,8 @@ from abc import ABC, abstractmethod
 from functools import cached_property
 from typing import TYPE_CHECKING, ClassVar
 
+import numpy as np
+
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -162,6 +164,72 @@ class Feature(ABC):
 
     def __hash__(self) -> int:
         return hash(self.key)
+
+    # --- Arithmetic operators (ADR 0021, D2.12) ---
+    #
+    # Each operator builds a node; nothing is computed. Comparison operators
+    # are deliberately absent: ``==`` is identity.
+
+    def __add__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("+", self, other)
+
+    def __radd__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("+", other, self)
+
+    def __sub__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("-", self, other)
+
+    def __rsub__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("-", other, self)
+
+    def __mul__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("*", self, other)
+
+    def __rmul__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("*", other, self)
+
+    def __truediv__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("/", self, other)
+
+    def __rtruediv__(self, other: object) -> Feature:
+        if not _is_operand(other):
+            return NotImplemented
+        return _combine("/", other, self)
+
+    def __neg__(self) -> Feature:
+        # Local import: the arithmetic nodes subclass this module's kinds.
+        from ibexQuant.features.nodes.arithmetic import Neg
+
+        return Neg(self)
+
+
+def _is_operand(value: object) -> bool:
+    """Whether an operator accepts *value*: a Feature or a real number (not ``bool``)."""
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, (Feature, int, float, np.integer, np.floating))
+
+
+def _combine(operator: str, left: object, right: object) -> Feature:
+    """Build the arithmetic node of *operator*."""
+    # Local import: the arithmetic nodes subclass this module's kinds.
+    from ibexQuant.features.nodes.arithmetic import BINARY_OPERATORS
+
+    return BINARY_OPERATORS[operator](left, right)  # type: ignore[arg-type]
 
 
 class SourceFeature(Feature):
