@@ -34,7 +34,19 @@ from support.feature_panels import (
 
 import ibexQuant.features.nodes
 from ibexQuant.features.core import Feature, evaluate, evaluate_incremental
-from ibexQuant.features.nodes import Field
+from ibexQuant.features.nodes import (
+    Ema,
+    EwmaVolatility,
+    Field,
+    HistoricalVolatility,
+    Lag,
+    LogReturn,
+    RollingStd,
+    RollingSum,
+    RollingZScore,
+    SimpleReturn,
+    Sma,
+)
 
 SCALE_FACTOR: Final[float] = 7.3
 CUT_POSITIONS: Final[tuple[int, ...]] = (0, 1, 41, 102, 150, SESSIONS - 2)
@@ -53,10 +65,30 @@ class ContractCase:
         return repr(self.feature)
 
 
+CLOSE: Final = Field("close")
+RETURNS: Final = LogReturn(CLOSE)
+
 CASES: Final[tuple[ContractCase, ...]] = (
-    ContractCase(Field("close"), "level"),
+    # Source
+    ContractCase(CLOSE, "level"),
     ContractCase(Field("low"), "level"),
     ContractCase(Field("volume"), "invariant"),
+    # Time series
+    ContractCase(SimpleReturn(CLOSE), "invariant"),
+    ContractCase(RETURNS, "invariant"),
+    ContractCase(RollingSum(RETURNS, 20), "invariant"),
+    ContractCase(RollingSum(Field("volume"), 5), "invariant"),
+    ContractCase(RollingStd(RETURNS, 10), "invariant"),
+    ContractCase(RollingStd(CLOSE, 10, ddof=0), "level"),
+    ContractCase(HistoricalVolatility(RETURNS, 20), "invariant"),
+    ContractCase(Sma(CLOSE, 20), "level"),
+    ContractCase(Ema.from_span(CLOSE, 2), "level"),
+    ContractCase(Ema.from_halflife(RETURNS, 10, tolerance=1e-4), "invariant"),
+    ContractCase(EwmaVolatility.from_decay(RETURNS, 0.94), "invariant"),
+    ContractCase(Lag(CLOSE, 1), "level"),
+    ContractCase(Lag(Sma(CLOSE, 5), 3), "level"),
+    ContractCase(RollingZScore(CLOSE, 20), "invariant"),
+    ContractCase(RollingZScore(SimpleReturn(CLOSE), 10, ddof=0), "invariant"),
 )
 
 contract_cases = pytest.mark.parametrize("case", CASES, ids=str)
