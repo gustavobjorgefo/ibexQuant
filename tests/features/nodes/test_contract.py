@@ -54,6 +54,11 @@ from ibexQuant.features.nodes import (
     SimpleReturn,
     Sma,
     Sub,
+    low_excursion,
+    low_excursion_z,
+    parkinson_ewma_volatility,
+    parkinson_term,
+    price_anchor,
 )
 
 SCALE_FACTOR: Final[float] = 7.3
@@ -74,7 +79,12 @@ class ContractCase:
 
 
 CLOSE: Final = Field("close")
+HIGH: Final = Field("high")
+LOW: Final = Field("low")
 RETURNS: Final = LogReturn(CLOSE)
+ANCHOR: Final = price_anchor(CLOSE, span=2)
+VOLATILITY: Final = parkinson_ewma_volatility(HIGH, LOW, decay=0.94)
+EXCURSION: Final = low_excursion(LOW, ANCHOR)
 
 CASES: Final[tuple[ContractCase, ...]] = (
     # Source
@@ -116,6 +126,12 @@ CASES: Final[tuple[ContractCase, ...]] = (
     ContractCase(CsZScore(RETURNS), "invariant"),
     ContractCase(CsZScore(CLOSE / Sma(CLOSE, 10), ddof=0), "invariant"),
     ContractCase(RollingZScore(CsRank(RETURNS), 10), "invariant"),
+    # Compositions: S002's F0-F3 with common market values (D2.16, D2.18)
+    ContractCase(ANCHOR, "level"),
+    ContractCase(parkinson_term(HIGH, LOW), "invariant"),
+    ContractCase(VOLATILITY, "invariant"),
+    ContractCase(EXCURSION, "invariant"),
+    ContractCase(low_excursion_z(EXCURSION, VOLATILITY), "invariant"),
 )
 
 contract_cases = pytest.mark.parametrize("case", CASES, ids=str)

@@ -15,11 +15,21 @@ contract. See ``docs/decisions/0021-feature-abstraction.md``.
   :class:`Neg` (built by the operators ``+ - * /`` and unary ``-``) and
   :class:`Log`.
 - Cross-sectional: :class:`CsRank`, :class:`CsZScore`.
+- Compositions (functions returning node graphs): :func:`price_anchor`,
+  :func:`parkinson_term`, :func:`parkinson_ewma_volatility`,
+  :func:`low_excursion`, :func:`low_excursion_z`.
 """
 
 from __future__ import annotations
 
 from ibexQuant.features.nodes.arithmetic import Add, Div, Log, Mul, Neg, Sub
+from ibexQuant.features.nodes.compositions import (
+    low_excursion,
+    low_excursion_z,
+    parkinson_ewma_volatility,
+    parkinson_term,
+    price_anchor,
+)
 from ibexQuant.features.nodes.cross_sectional import CsRank, CsZScore
 from ibexQuant.features.nodes.lags import Lag
 from ibexQuant.features.nodes.moving_averages import Ema, Sma
@@ -49,4 +59,9 @@ __all__ = [
     "SimpleReturn",
     "Sma",
     "Sub",
+    "low_excursion",
+    "low_excursion_z",
+    "parkinson_ewma_volatility",
+    "parkinson_term",
+    "price_anchor",
 ]
