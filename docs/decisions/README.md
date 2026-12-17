@@ -84,7 +84,7 @@ resolved; when it is, the resolving record is linked here.
 |-------|------------------------------------------------------|-------------|
 | 0     | Foundations and contracts                            | Done        |
 | 1     | Kernels (batch + incremental)                        | Done        |
-| 2     | `Feature` abstraction and concrete nodes             | In progress |
+| 2     | `Feature` abstraction and concrete nodes             | Done        |
 | 3     | `FeatureSet`: DAG, batch compute, cache, `to_matrix` | Not started |
 | 4     | Labels with `t1`                                     | Not started |
 | 5     | Leakage-aware validation (purging, embargo)          | Not started |

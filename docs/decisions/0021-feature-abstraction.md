@@ -512,3 +512,26 @@ The feature catalogue and the delivery report go to the private research reposit
 - Possible extensions, none scheduled: the mask as a node (D2.8), two-input time-series
   nodes with a joint observation time (D2.5), comparison nodes (D2.12), a computed scale
   degree (D2.17), and the composite state of Phase 7 (D2.6).
+
+## Amendments
+
+- **2026-12-17** — Implementation details recorded during WO-0009, none of which changes a
+  decision:
+  - **`SourceFeature`.** The source kind of D2.5 is an abstract class in
+    `features/core/feature.py`, with `read(panel)`; `Field` is its node. The evaluator
+    dispatches on the kind, so `features/core` never imports `features/nodes`, which imports
+    it.
+  - **Operators in step 3.** The operators of D2.12 arrived with the element-wise nodes they
+    build, not in step 1 as D2.19 listed. `Feature` imports those nodes inside a helper, the
+    one local import the dependency direction requires.
+  - **Aligned outputs.** `evaluate` and `evaluate_incremental` reject a node whose output is
+    not a DataFrame with the panel's index and symbols, naming the node, instead of letting a
+    misaligned result propagate.
+  - **Shared bases.** `BinaryFeature` (operands, literal slots in the key) and
+    `ExponentialFeature` (canonical `alpha`, `tolerance`, named constructors) are abstract
+    bases in `features/nodes`; the contract battery ignores abstract classes.
+  - **Contract evidence.** The battery holds 40 cases. `scripts/check_features.py` runs the
+    S002 compositions on the IBrX 100 of 2025 with 150 warm-up sessions (109 assets,
+    400 sessions): no difference when the panel is cut, a largest incremental–batch
+    difference of 7.1e-15, and scale ratios of exactly 7.3 for the level and 1 for the
+    invariant features.
