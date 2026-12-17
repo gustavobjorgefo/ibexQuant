@@ -272,7 +272,8 @@ Each example carries its expected scale behaviour, `invariant` or `level` (D2.17
    after *t* does not change the value at *t*.
 3. **Parity** — `evaluate_incremental` equals `evaluate` within the same tolerance (0001, A3).
 4. **Scale** — every price field of the panel (`open`, `high`, `low`, `close`) is multiplied
-   by a constant *c* (for example 7.3) and the node is evaluated again. An example declared
+   by a constant *c* (for example 7.3) and the node is evaluated again. *Amended on
+   2026-12-17 (R1): one factor per asset, and a third declaration; see Amendments.* An example declared
    `invariant` (returns, z-scores, ranks, F1–F3) gives the same output; one declared `level`
    (F0, `Sma` or `Ema` over a price) gives the output multiplied by *c*; both within the
    tolerance of 0008. This turns the review criterion of 0005, D0.3a into an automatic
@@ -535,3 +536,18 @@ The feature catalogue and the delivery report go to the private research reposit
     400 sessions): no difference when the panel is cut, a largest incremental–batch
     difference of 7.1e-15, and scale ratios of exactly 7.3 for the level and 1 for the
     invariant features.
+- **2026-12-17 (HQ review, R1)** — D2.10, test 4: **one factor per asset**. A common factor
+  checks only that a node does not mix scales globally, but the risk of D0.3a is per asset: a
+  corporate event rescales one asset's adjusted history and leaves the others untouched. With a
+  common factor, a ranking of price levels across assets keeps its order and passes; with one
+  factor per asset it changes. The test now multiplies each asset's price fields by its own
+  factor (distinct, on both sides of 1), and each case declares one of three behaviours:
+  - `invariant` — the output is unchanged;
+  - `level` — the output of each asset is multiplied by that asset's factor;
+  - `scale_dependent` — the node compares price levels across assets, forbidden on an
+    adjusted panel; the test requires the output to change, which shows it catches the case.
+
+  `CsRank(Field("close"))`, declared `invariant` until now, becomes the `scale_dependent`
+  example. Cross-sectional nodes are invariant only over inputs that are invariant per asset;
+  the docstring of `nodes/cross_sectional.py` says so, and `scripts/check_features.py` uses one
+  factor per asset as well. F0–F3 keep their declarations.

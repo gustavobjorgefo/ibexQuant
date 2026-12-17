@@ -7,8 +7,13 @@ Contract battery: four tests every concrete node passes (ADR 0021, D2.10).
 2. No look-ahead: the value at *t* does not change when the bars after *t*
    are removed.
 3. Parity: ``evaluate_incremental`` equals ``evaluate``.
-4. Scale: with every price multiplied by a constant, an ``invariant`` node
-   keeps its output and a ``level`` node scales with it.
+4. Scale: each asset's prices are multiplied by its own factor, as a
+   corporate event rescales one asset's adjusted history. An ``invariant``
+   node keeps its output; a ``level`` node's output is multiplied by each
+   asset's factor; a ``scale_dependent`` node, which compares price levels
+   across assets and is forbidden on an adjusted panel (0005, D0.3a), must
+   change, which shows the test catches it (ADR 0021, amendment of
+   2026-12-17, R1).
 
 Every concrete node class of ``ibexQuant.features.nodes`` needs at least one
 case in ``CASES``; ``test_every_node_class_has_a_case`` enforces it.
@@ -22,6 +27,8 @@ import pkgutil
 from dataclasses import dataclass
 from typing import Final, Literal
 
+import numpy as np
+import pandas as pd
 import pytest
 from support.feature_panels import (
     SESSIONS,
@@ -61,10 +68,11 @@ from ibexQuant.features.nodes import (
     price_anchor,
 )
 
-SCALE_FACTOR: Final[float] = 7.3
+# One factor per symbol of the synthetic panel, distinct and on both sides of 1.
+SCALE_FACTORS: Final[tuple[float, ...]] = (7.3, 0.25, 13.0, 1.9)
 CUT_POSITIONS: Final[tuple[int, ...]] = (0, 1, 41, 102, 150, SESSIONS - 2)
 
-type Scale = Literal["invariant", "level"]
+type Scale = Literal["invariant", "level", "scale_dependent"]
 
 
 @dataclass(frozen=True)
@@ -122,7 +130,7 @@ CASES: Final[tuple[ContractCase, ...]] = (
     ContractCase(Neg(Sma(CLOSE, 3)), "level"),
     # Cross-sectional, with a universe mask that changes over time
     ContractCase(CsRank(RollingSum(RETURNS, 20)), "invariant"),
-    ContractCase(CsRank(CLOSE), "invariant"),
+    ContractCase(CsRank(CLOSE), "scale_dependent"),  # forbidden on adjusted prices
     ContractCase(CsZScore(RETURNS), "invariant"),
     ContractCase(CsZScore(CLOSE / Sma(CLOSE, 10), ddof=0), "invariant"),
     ContractCase(RollingZScore(CsRank(RETURNS), 10), "invariant"),
@@ -191,7 +199,11 @@ def test_incremental_matches_batch(case: ContractCase) -> None:
 @contract_cases
 def test_declared_scale_behaviour(case: ContractCase) -> None:
     panel = ohlcv_panel(seed=4, gaps=True, mask=True)
-    expected = evaluate(case.feature, panel)
+    original = evaluate(case.feature, panel)
+    rescaled = evaluate(case.feature, rescale_prices(panel, SCALE_FACTORS))
+    if case.scale == "scale_dependent":
+        assert not np.allclose(rescaled.to_numpy(), original.to_numpy(), equal_nan=True)
+        return
     if case.scale == "level":
-        expected = expected * SCALE_FACTOR
-    assert_frames_close(evaluate(case.feature, rescale_prices(panel, SCALE_FACTOR)), expected)
+        original = original.mul(pd.Series(SCALE_FACTORS, index=original.columns), axis=1)
+    assert_frames_close(rescaled, original)

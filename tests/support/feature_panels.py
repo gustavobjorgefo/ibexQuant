@@ -10,6 +10,7 @@ time, so a test exercises observation time and the mask at once.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Final
 
 import numpy as np
@@ -77,10 +78,16 @@ def ohlcv_panel(seed: int = 0, *, gaps: bool = False, mask: bool = False) -> Pan
     return Panel(fields, universe)
 
 
-def rescale_prices(panel: Panel, factor: float) -> Panel:
-    """Multiply every price field by *factor*, leaving the others unchanged."""
+def rescale_prices(panel: Panel, factors: Sequence[float]) -> Panel:
+    """
+    Multiply each asset's price fields by its own factor, leaving the others unchanged.
+
+    One factor per symbol, in the panel's order, as a corporate event of one
+    asset rescales only that asset's adjusted history (0005, D0.3a).
+    """
+    scale = pd.Series(factors, index=panel.field("close").columns, dtype=float)
     fields = {
-        name: panel.field(name) * factor if name in PRICE_FIELDS else panel.field(name)
+        name: panel.field(name).mul(scale, axis=1) if name in PRICE_FIELDS else panel.field(name)
         for name in panel.fields
     }
     return Panel(fields, panel.universe_mask)

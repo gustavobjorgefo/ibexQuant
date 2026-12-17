@@ -12,7 +12,8 @@ Not a test — a plain script for eyeballing the range-based compositions
    session;
 3. no look-ahead: values up to a date are unchanged when the panel ends there;
 4. parity: ``evaluate_incremental`` against ``evaluate`` for the whole graph;
-5. scale: prices multiplied by a constant move the level and nothing else;
+5. scale: each asset's prices multiplied by its own factor move the level
+   and nothing else;
 6. universe: time-series features run over each asset's whole history.
 
 Run it by hand after touching ``ibexQuant.features``; nothing here is enforced
@@ -55,7 +56,8 @@ SPAN: Final[float] = 2
 DECAY: Final[float] = 0.94
 
 PRICE_FIELDS: Final[tuple[str, ...]] = ("open", "high", "low", "close")
-SCALE_FACTOR: Final[float] = 7.3
+# Each asset gets its own factor, as a corporate event rescales one history.
+SCALE_FACTOR_RANGE: Final[tuple[float, float]] = (0.2, 10.0)
 SHOWN_ASSETS: Final[int] = 5
 TAIL_ROWS: Final[int] = 3
 
@@ -88,10 +90,10 @@ def truncate(panel: Panel, position: int) -> Panel:
     return Panel(fields, panel.universe_mask.iloc[: position + 1])
 
 
-def rescale_prices(panel: Panel, factor: float) -> Panel:
-    """Multiply every price field by *factor*."""
+def rescale_prices(panel: Panel, factors: pd.Series) -> Panel:
+    """Multiply each asset's price fields by its own factor."""
     fields = {
-        name: panel.field(name) * factor if name in PRICE_FIELDS else panel.field(name)
+        name: panel.field(name).mul(factors, axis=1) if name in PRICE_FIELDS else panel.field(name)
         for name in panel.fields
     }
     return Panel(fields, panel.universe_mask)
@@ -175,16 +177,21 @@ def check_parity(features: dict[str, Feature], panel: Panel) -> None:
 def check_scale(
     features: dict[str, Feature], values: dict[str, pd.DataFrame], panel: Panel
 ) -> None:
-    """Section 5: a level scales with prices, an invariant does not move."""
-    section(f"5. Scale (ADR 0021, D2.17): prices x {SCALE_FACTOR}")
-    rescaled = rescale_prices(panel, SCALE_FACTOR)
+    """Section 5: a level scales with its asset's factor, an invariant does not move."""
+    low, high = SCALE_FACTOR_RANGE
+    section(f"5. Scale (ADR 0021, D2.10 test 4): one factor per asset in [{low}, {high}]")
+    columns = panel.field("close").columns
+    factors = pd.Series(np.geomspace(low, high, len(columns)), index=columns)
+    rescaled = rescale_prices(panel, factors)
     for name, feature in features.items():
-        ratio = (evaluate(feature, rescaled) / values[name]).stack().dropna()
+        result = evaluate(feature, rescaled)
+        as_level = max_difference(result.div(factors, axis=1), values[name])
+        as_invariant = max_difference(result, values[name])
         print(
-            f"{name:<28} rescaled / original: median {ratio.median():.6f}, "
-            f"range [{ratio.min():.6f}, {ratio.max():.6f}]"
+            f"{name:<28} max |rescaled / factor - original| = {as_level:.1e}   "
+            f"max |rescaled - original| = {as_invariant:.1e}"
         )
-    print("price_anchor is a level (ratio 7.3); the other three are invariant (ratio 1).")
+    print("price_anchor is a level (first column ~0); the other three are invariant (second ~0).")
 
 
 def show_universe(values: dict[str, pd.DataFrame], panel: Panel) -> None:

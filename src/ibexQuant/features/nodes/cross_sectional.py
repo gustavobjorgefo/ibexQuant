@@ -17,7 +17,11 @@ Contract
   excluded from that row's statistics and is ``NaN`` in the output, and so
   is an asset with a missing value. Rows with too few eligible assets, or
   with zero dispersion for the z-score, are ``NaN``.
-- Scale (0005, D0.3a): both are invariant.
+- Scale (0005, D0.3a): invariant only over an input that is invariant per
+  asset (returns, ratios, z-scores). A corporate event rescales one asset's
+  adjusted history, so ranking or standardizing price levels across assets
+  changes with it: ``CsRank(Field("close"))`` is forbidden on an adjusted
+  panel (ADR 0021, amendment of 2026-12-17).
 
 What does not belong here
 -------------------------
