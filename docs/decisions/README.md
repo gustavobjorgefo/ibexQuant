@@ -50,6 +50,7 @@ does, but *why it is not done differently*.
 | 0016 | [Dataset API](0016-dataset-api.md) | Accepted | H6 |
 | 0017 | [Backtest engines, walk-forward schedule and the vectorized engine](0017-backtest-engines-and-walk-forward.md) | Accepted | B1 |
 | 0020 | [Signal contract: STRATEGY → BACKTEST → EXECUTION](0020-signal-contract.md) | Accepted | — |
+| 0021 | [`Feature` abstraction and concrete nodes](0021-feature-abstraction.md) | Accepted | 2 |
 
 ## Pending items
 
@@ -59,7 +60,7 @@ resolved; when it is, the resolving record is linked here.
 | #  | Pending item                                                        | Resolve in            |
 |----|---------------------------------------------------------------------|-----------------------|
 | P1 | Timestamp convention for the live engine, compatible with `Panel` (see 0002) | Live engine design |
-| P2 | `SessionsSinceLastObservation` node, exposing absence to the model (see 0003) | Phase 2 |
+| P2 | `SessionsSinceLastObservation` node, exposing absence to the model (see 0003) | First illiquid universe that needs it ([0021](0021-feature-abstraction.md), D2.9) |
 | P3 | Universe module: Ibovespa composition by effective date and point-in-time liquidity filter (see 0004) | Resolved in H5: [0015](0015-point-in-time-universe.md) |
 | P4 | Unadjusted prices in `Panel` for features that are not scale invariant (see 0005) | Raw prices available through `B3Provider` (0011); adjusted alongside raw in H4 |
 | P5 | Backtest runner loads data from `lookback` sessions before the backtest start, using `FeatureSet.lookback` and the trading calendar (see 0008) | Resolved in B1: [0017](0017-backtest-engines-and-walk-forward.md) (`warmup` before each fold's ranges) |
@@ -83,7 +84,7 @@ resolved; when it is, the resolving record is linked here.
 |-------|------------------------------------------------------|-------------|
 | 0     | Foundations and contracts                            | Done        |
 | 1     | Kernels (batch + incremental)                        | Done        |
-| 2     | `Feature` abstraction and concrete nodes             | Not started |
+| 2     | `Feature` abstraction and concrete nodes             | Done        |
 | 3     | `FeatureSet`: DAG, batch compute, cache, `to_matrix` | Not started |
 | 4     | Labels with `t1`                                     | Not started |
 | 5     | Leakage-aware validation (purging, embargo)          | Not started |

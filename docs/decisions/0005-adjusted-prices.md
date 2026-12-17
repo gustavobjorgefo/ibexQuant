@@ -62,3 +62,13 @@ traded value in currency.
   (e.g. divided by price or by volatility) to be valid on adjusted data.
 - Computing the fingerprint has a cost proportional to the data size; the
   exact method is decided in Phase 3.
+
+## Amendments
+
+- **2026-12-15** — D0.3a is refined by 0021 (D2.17). A node that is not
+  scale invariant, such as a price level, is admitted in two cases only: as
+  an intermediate of a scale-invariant feature, or as a level consumed
+  against the bars of the same panel, either by E1 (0017, B1.20) or as a
+  signal price converted by the strategy to the raw scale at
+  `decision_time` (0020, SG1.6). Outside these cases the rule stands. The
+  declaration of each node is checked by the scale test of 0021, D2.10.
