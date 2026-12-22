@@ -16,15 +16,15 @@ Contract
 - B3's cash history names an issuer code and a share class, not an ISIN. The
   class gives ISIN characters 7–11; the ISINs of ``bars_daily`` that start
   with ``BR``, the code and those characters point to securities; the ISIN of
-  those securities in force on the data-com is the event's ISIN (H3.13). A
-  row that resolves to no ISIN or to several is returned apart, with the
-  reason.
-- B3's recent cash events repeat part of the cash history; both are
-  ``b3_listed``, and a row present in both is kept as many times as the
-  source that lists it most.
+  those securities in force on the data-com is the event's ISIN (H3.13);
+  among several, the one that carries the row's issuer code. A row that still
+  resolves to no ISIN or to several is returned apart, with the reason.
+- B3's listed-company rows keep their snapshot, table, code and trading name,
+  repeated events included.
 
 What does not belong here
 -------------------------
+- Uniting the listed-company snapshots — see ``listed_snapshots``.
 - Placing events on ex-sessions, merging sources, statuses — see the ledger.
 """
 
@@ -85,6 +85,22 @@ CLASS_KINDS: Final[dict[str, str]] = {
 """Share class of B3's cash history -> ISIN characters 7–11 (H3.13)."""
 
 AMOUNT_DECIMALS: Final[int] = 8
+CASH_TOLERANCE: Final[float] = 0.005
+RATIO_TOLERANCE: Final[float] = 0.01
+"""Relative tolerances for reading two amounts as one (H3.8)."""
+
+STOCK: Final[str] = "stock"
+CASH_RECENT: Final[str] = "cash_recent"
+CASH_HISTORY: Final[str] = "cash_history"
+SUBSCRIPTIONS: Final[str] = "subscriptions"
+LISTED_ROW_COLUMNS: Final[tuple[str, ...]] = (
+    *SOURCE_EVENT_COLUMNS,
+    "snapshot",
+    "part",
+    "code",
+    "answer",
+)
+"""A listed-company event and the answer it came from."""
 
 
 class Source(StrEnum):
@@ -98,6 +114,14 @@ class Source(StrEnum):
 
 
 SOURCE_PRIORITY: Final[dict[str, int]] = {source.value: rank for rank, source in enumerate(Source)}
+
+
+def amounts_agree(value: float, reference: float, cash: bool) -> bool:
+    """Whether two amounts are one, within the tolerance of cash or of share ratios (H3.8)."""
+    if math.isnan(value) or math.isnan(reference):
+        return math.isnan(value) and math.isnan(reference)
+    tolerance = CASH_TOLERANCE if cash else RATIO_TOLERANCE
+    return abs(value - reference) <= tolerance * max(abs(reference), 1e-12)
 
 
 # --- ISIN in force on a date ---
@@ -161,9 +185,13 @@ class IsinLocator:
         """Return the round-lot ISINs the security master ties to a CNPJ."""
         return set(self._by_cnpj.get(cnpj, set()))
 
-    def isin_at(self, securities: Iterable[str], day: pd.Timestamp) -> tuple[str | None, str]:
+    def isin_at(
+        self, securities: Iterable[str], day: pd.Timestamp, code: str = ""
+    ) -> tuple[str | None, str]:
         """
         Return the one ISIN of ``securities`` that traded on a span containing ``day``.
+
+        Among several, the only one whose issuer code (characters 3 to 6) is ``code``.
 
         Returns
         -------
@@ -175,6 +203,8 @@ class IsinLocator:
             intervals = self._intervals[security]
             inside = intervals[(intervals["first"] <= day) & (intervals["last"] >= day)]
             found.update(inside["isin"])
+        if len(found) > 1:
+            found = {isin for isin in found if isin[2:6] == code} or found
         if len(found) == 1:
             return found.pop(), ""
         return None, "no ISIN traded on the date" if not found else "several ISINs"
@@ -183,11 +213,11 @@ class IsinLocator:
 # --- B3 listed companies ---
 
 
-def listed_events(
+def listed_rows(
     listed: ListedCompanies, locator: IsinLocator
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Return the events of B3's listed-company snapshots and the rows not placed.
+    Return the events of every listed-company answer and the rows not placed.
 
     Parameters
     ----------
@@ -199,20 +229,32 @@ def listed_events(
     Returns
     -------
     tuple[pandas.DataFrame, pandas.DataFrame]
-        Events (:data:`SOURCE_EVENT_COLUMNS`) and unresolved cash-history
-        rows (:data:`UNRESOLVED_COLUMNS`).
+        Rows (:data:`LISTED_ROW_COLUMNS`), an event once per answer that
+        lists it, and unresolved cash-history rows (:data:`UNRESOLVED_COLUMNS`)
+        of the newest snapshot that lists them.
     """
-    stock = _stock(listed.stock)
-    recent = _cash(listed.cash_recent, listed.cash_recent["isin"], "cash_recent")
     history_isins, unresolved = _class_isins(listed.cash_history, locator)
-    history = _cash(listed.cash_history, history_isins, "cash_history")
-    subscriptions = _subscriptions(listed.subscriptions)
-    # Codes of one chain (ITAU and ITUB) both answer with the chain's whole history,
-    # and both place it on the ISIN in force: each code is one answer.
-    by_code = [frame for _, frame in history.groupby("origin", sort=True)]
-    cash = _union_by_count([recent, *by_code])
-    events = pd.concat([stock, cash, subscriptions], ignore_index=True)
-    return _keep_skeleton_isins(events), unresolved
+    parts = (
+        (STOCK, _stock(listed.stock), listed.stock),
+        (
+            CASH_RECENT,
+            _cash(listed.cash_recent, listed.cash_recent["isin"], CASH_RECENT),
+            listed.cash_recent,
+        ),
+        (
+            CASH_HISTORY,
+            _cash(listed.cash_history, history_isins, CASH_HISTORY),
+            listed.cash_history,
+        ),
+        (SUBSCRIPTIONS, _subscriptions(listed.subscriptions), listed.subscriptions),
+    )
+    frames = []
+    for part, events, table in parts:
+        origin = table.reindex(columns=["snapshot", "code", "answer"]).loc[events.index]
+        origin["answer"] = origin["answer"].astype(object).fillna("").astype("str")
+        frames.append(events.join(origin).assign(part=part))
+    rows = pd.concat(frames, ignore_index=True)[list(LISTED_ROW_COLUMNS)]
+    return _keep_skeleton_isins(rows), unresolved
 
 
 def _stock(stock: pd.DataFrame) -> pd.DataFrame:
@@ -239,7 +281,7 @@ def _stock(stock: pd.DataFrame) -> pd.DataFrame:
             "share_ratio": ratios,
             "target_isin": targets,
             "approved_on": stock["approved_on"],
-            "origin": "stock:" + stock["code"],
+            "origin": f"{STOCK}:" + stock["code"],
             "label": stock["label"],
         },
         index=stock.index,
@@ -280,7 +322,7 @@ def _subscriptions(table: pd.DataFrame) -> pd.DataFrame:
             "target_isin": table["target_isin"],
             "subscription_price": table["price"],
             "approved_on": table["approved_on"],
-            "origin": "subscriptions:" + table["code"],
+            "origin": f"{SUBSCRIPTIONS}:" + table["code"],
             "label": table["label"],
         }
     )
@@ -288,30 +330,42 @@ def _subscriptions(table: pd.DataFrame) -> pd.DataFrame:
 
 
 def _class_isins(history: pd.DataFrame, locator: IsinLocator) -> tuple[pd.Series, pd.DataFrame]:
-    found: dict[object, str | None] = {}
-    unresolved = []
-    for (code, share_class), group in history.groupby(["code", "share_class"], sort=False):
+    key = ["code", "share_class", "last_cum_date"]
+    found: list[tuple[str | None, str]] = []
+    # One lookup per code, class and date: snapshots repeat almost every row.
+    places = history[key].drop_duplicates()
+    securities: dict[tuple[str, str], set[str]] = {}
+    for code, share_class, day in places.itertuples(index=False):
         kind = CLASS_KINDS.get(str(share_class))
-        securities = locator.securities_with_prefix(f"BR{code}{kind}") if kind else set()
-        for index, day in zip(group.index, pd.DatetimeIndex(group["last_cum_date"]), strict=True):
-            isin, reason = (
-                locator.isin_at(securities, day)
-                if securities
-                else (None, f"no ISIN for class {share_class}")
+        if (code, share_class) not in securities:
+            securities[code, share_class] = (
+                locator.securities_with_prefix(f"BR{code}{kind}") if kind else set()
             )
-            found[index] = isin
-            if isin is None:
-                unresolved.append(
-                    {
-                        "source": Source.B3_LISTED.value,
-                        "origin": f"cash_history:{code}",
-                        "key": f"{code} {share_class}",
-                        "last_cum_date": day,
-                        "reason": reason,
-                    }
-                )
-    isins = pd.Series([found.get(index) for index in history.index], index=history.index)
-    return isins, pd.DataFrame(unresolved, columns=list(UNRESOLVED_COLUMNS))
+        candidates = securities[code, share_class]
+        found.append(
+            locator.isin_at(candidates, day, str(code))
+            if candidates
+            else (None, f"no ISIN for class {share_class}")
+        )
+    places = places.assign(
+        found_isin=pd.Series([isin for isin, _ in found], index=places.index, dtype=object),
+        reason=pd.Series([reason for _, reason in found], index=places.index, dtype=object),
+    )
+    located = history[[*key, "snapshot"]].merge(places, on=key, how="left").set_axis(history.index)
+    newest = located.groupby(key, dropna=False)["snapshot"].transform("max")
+    lost = located[located["found_isin"].isna() & (located["snapshot"] == newest)]
+    code = lost["code"].astype(str)
+    unresolved = pd.DataFrame(
+        {
+            "source": Source.B3_LISTED.value,
+            "origin": f"{CASH_HISTORY}:" + code,
+            "key": code + " " + lost["share_class"].astype(str),
+            "last_cum_date": lost["last_cum_date"],
+            "reason": lost["reason"],
+        },
+        columns=list(UNRESOLVED_COLUMNS),
+    )
+    return located["found_isin"], unresolved.reset_index(drop=True)
 
 
 # --- Earnings credited ---
@@ -469,17 +523,3 @@ def _typed(frame: pd.DataFrame) -> pd.DataFrame:
 def _keep_skeleton_isins(events: pd.DataFrame) -> pd.DataFrame:
     keep = events["isin"].str[6:8].isin(SKELETON_TYPES)
     return events[keep].reset_index(drop=True)
-
-
-def _union_by_count(frames: list[pd.DataFrame]) -> pd.DataFrame:
-    """Merge frames that repeat each other: each event as many times as its largest count."""
-    columns = ["isin", "last_cum_date", "event_type", "amount_key"]
-    tagged = []
-    for rank, frame in enumerate(frames):
-        keyed = frame.assign(amount_key=frame["cash_amount"].round(AMOUNT_DECIMALS))
-        keyed["copy"] = keyed.groupby(columns, dropna=False).cumcount()
-        keyed["rank"] = rank
-        tagged.append(keyed)
-    joined = pd.concat(tagged, ignore_index=True).sort_values("rank", kind="stable")
-    kept = joined.drop_duplicates([*columns, "copy"], keep="first")
-    return kept.drop(columns=["amount_key", "copy", "rank"]).reset_index(drop=True)

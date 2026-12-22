@@ -19,9 +19,10 @@ from ibexQuant.data.reference.corporate_action_sources import (
     IsinLocator,
     credited_events,
     fre_events,
-    listed_events,
+    listed_rows,
     snap_ratio,
 )
+from ibexQuant.data.reference.listed_snapshots import answer_coverage, merge_snapshots
 
 VVAR, VIIA, BHIA = "BRVVARACNOR1", "BRVIIAACNOR7", "BRBHIAACNOR1"
 PETR3, PETR4, SANB11 = "BRPETRACNOR9", "BRPETRACNPR6", "BRSANBCDAM13"
@@ -78,6 +79,14 @@ def listed(
     )
 
 
+def listed_events(
+    answers: ListedCompanies, locator: IsinLocator
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rows, unresolved = listed_rows(answers, locator)
+    events = merge_snapshots(rows, answer_coverage(answers)).events
+    return events[list(SOURCE_EVENT_COLUMNS)], unresolved
+
+
 def history_row(code: str, share_class: str, day: str, amount: float) -> dict[str, object]:
     return {
         "code": code,
@@ -104,6 +113,34 @@ def test_locator_finds_the_isin_of_a_renamed_security_on_a_date(locator: IsinLoc
 def test_locator_reports_several_isins(locator: IsinLocator) -> None:
     securities = locator.securities_with_prefix("BRPETRACN")
     assert locator.isin_at(securities, DAY("2020-01-02")) == (None, "several ISINs")
+
+
+def test_the_issuer_code_decides_between_two_isins() -> None:
+    # JSLG3 of 2020 is a new listing; the old JSLG3 trades on as SIMH3 (ADR 0012).
+    jslg, simh = "BRJSLGACNOR2", "BRSIMHACNOR0"
+    new_life = f"{jslg}@20201111"
+    master = pd.DataFrame(
+        [
+            {**span(jslg, "JSLG3", jslg, "2010-04-22", "2020-09-17"), "life": jslg},
+            {**span(jslg, "SIMH3", simh, "2020-09-18", "2026-11-06"), "life": simh},
+            {**span(new_life, "JSLG3", jslg, "2020-11-11", "2026-11-06"), "life": new_life},
+        ]
+    )
+    reused = IsinLocator(master)
+    both = [
+        history_row("JSLG", "ON", "2023-12-06", 0.43),
+        history_row("SIMH", "ON", "2023-12-06", 0.1),
+        history_row("JSLG", "ON", "2019-05-02", 0.2),
+    ]
+    events, unresolved = listed_events(listed(history=both), reused)
+    assert sorted(events[["isin", "cash_amount"]].values.tolist()) == [
+        [jslg, 0.2],
+        [jslg, 0.43],
+        [simh, 0.1],
+    ]
+    assert unresolved.empty
+    securities = reused.securities_with_prefix("BRJSLGACNOR")
+    assert reused.isin_at(securities, DAY("2023-12-06"), "XXXX") == (None, "several ISINs")
 
 
 def test_locator_reads_a_reused_isin_only_within_its_lives() -> None:

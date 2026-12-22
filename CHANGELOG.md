@@ -118,5 +118,9 @@
   request instead of one per symbol.
 
 ### Fixed
+- Corporate actions ledger: one event answered by B3 under two issuer codes, or in several
+  listed-company snapshots, counts once with its latest value; events a newer snapshot stopped
+  listing are kept, moved or held for review, and every difference is written to
+  `corporate_action_changes.parquet` (ADR 0013, amendment of 2026-12-22).
 - The corporate actions build no longer fails on a base without ex-sessions.
 - B3 cash history counted once when two codes of one chain (`ITAU`, `ITUB`) return it.
