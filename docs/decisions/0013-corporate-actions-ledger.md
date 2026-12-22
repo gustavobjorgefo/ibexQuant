@@ -432,6 +432,12 @@ a month already paid, COTAHIST shows that the payment happened. It does not cove
 the same data-com, where the ex-session belongs to both. Since the cases read ex-sessions, they
 are decided in the ledger build, not in the snapshot reader.
 
+(Clarified 2026-12-22, on implementation: when the old group has an ex-session that the substitute
+does not match but another event explains, it is not a `moved` even if everything else agrees; it
+waits in `review`. A missing group does not count as another event that explains the ex-session of
+a second missing group; another source that reports the same type and amount confirms the old group
+and does not count either.)
+
 **H3.9 — Changes table.** `corporate_action_changes.parquet`: `table`, `change` (`changed`,
 `missing`, `moved`), `outcome` (`kept`, `dropped`, `review`; empty for `changed`), `isin`, `code`,
 `event_type`, `target_isin`, `last_cum_date`, `old_snapshot`, `new_snapshot`, `old_content` and
