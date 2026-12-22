@@ -25,16 +25,16 @@ Contract
   divided to a value per share, and so is the closing price (H3.5).
 - Labels and the B3 factor are returned as published; turning them into
   events belongs to the ledger.
-- Snapshots are merged by keeping every row ever seen: within one answer,
-  identical rows are distinct events (installments), so each distinct row
-  is kept as many times as the answer that listed it most. An answer is one
-  trading name in one snapshot: the same history returned under the current
-  and an old name is one history, not two.
+- Rows come back as answered: every snapshot, code and trading name, with
+  identical rows (installments) repeated. ``answer`` names the trading name of
+  a history page, empty for the current one.
 
 What does not belong here
 -------------------------
 - Downloading: the B3 data collector places the files.
 - Resolving the share class of the cash history to an ISIN (H3.13).
+- Uniting answers and snapshots that repeat an event (H3.8): see
+  :mod:`ibexQuant.data.reference.listed_snapshots`.
 """
 
 from __future__ import annotations
@@ -77,6 +77,7 @@ CASH_RECENT_COLUMNS: Final[tuple[str, ...]] = (
 CASH_HISTORY_COLUMNS: Final[tuple[str, ...]] = (
     "snapshot",
     "code",
+    "answer",
     "share_class",
     "label",
     "cash_amount",
@@ -96,7 +97,6 @@ SUBSCRIPTION_COLUMNS: Final[tuple[str, ...]] = (
     "approved_on",
     "subscription_date",
 )
-_ANSWER: Final[str] = "answer"
 _DATE_COLUMNS: Final[frozenset[str]] = frozenset(
     {"snapshot", "last_cum_date", "approved_on", "payment_date", "subscription_date"}
 )
@@ -145,7 +145,7 @@ def snapshot_folders(store: DataStore) -> list[Path]:
 
 def read_listed_companies(folders: list[Path]) -> ListedCompanies:
     """
-    Read and merge the given snapshot folders.
+    Read the given snapshot folders, without uniting repeated events.
 
     Parameters
     ----------
@@ -171,10 +171,10 @@ def read_listed_companies(folders: list[Path]) -> ListedCompanies:
         for kind, found in _read_snapshot(folder).items():
             rows[kind].extend(found)
     return ListedCompanies(
-        stock=_merge(rows["stock"], STOCK_COLUMNS),
-        cash_recent=_merge(rows["cash_recent"], CASH_RECENT_COLUMNS),
-        cash_history=_merge(rows["cash_history"], CASH_HISTORY_COLUMNS),
-        subscriptions=_merge(rows["subscriptions"], SUBSCRIPTION_COLUMNS),
+        stock=_table(rows["stock"], STOCK_COLUMNS),
+        cash_recent=_table(rows["cash_recent"], CASH_RECENT_COLUMNS),
+        cash_history=_table(rows["cash_history"], CASH_HISTORY_COLUMNS),
+        subscriptions=_table(rows["subscriptions"], SUBSCRIPTION_COLUMNS),
     )
 
 
@@ -255,7 +255,7 @@ def _read_snapshot(folder: Path) -> dict[str, list[dict[str, Any]]]:
                     "last_cum_date": item["lastDatePriorEx"],
                     "approved_on": item.get("dateApproval") or "",
                     "closing_price": _number(item.get("closingPricePriorExDate") or "0") / quoted,
-                    _ANSWER: _trading_name_of(path),
+                    "answer": _trading_name_of(path),
                 }
             )
     return found
@@ -279,9 +279,8 @@ def _load(path: Path) -> Any:
 # --- Tables ---
 
 
-def _merge(rows: list[dict[str, Any]], columns: tuple[str, ...]) -> pd.DataFrame:
-    table = pd.DataFrame(rows, columns=[*columns, _ANSWER])
-    table[_ANSWER] = table[_ANSWER].astype(object).fillna("").astype(str)
+def _table(rows: list[dict[str, Any]], columns: tuple[str, ...]) -> pd.DataFrame:
+    table = pd.DataFrame(rows, columns=list(columns))
     for column in columns:
         if column in _DATE_COLUMNS:
             table[column] = _dates(table[column])
@@ -289,19 +288,8 @@ def _merge(rows: list[dict[str, Any]], columns: tuple[str, ...]) -> pd.DataFrame
             table[column] = table[column].map(_number).astype("float64")
         else:
             table[column] = table[column].astype("str").str.strip()
-    if table.empty:
-        return table[list(columns)]
-    content = [column for column in columns if column != "snapshot"]
-    # Identical rows within an answer are installments; the same row seen in
-    # several answers is one event. Keep each row its largest count.
-    counted = table.assign(
-        copy=table.groupby(["snapshot", _ANSWER, *content], dropna=False).cumcount()
-    )
-    kept = counted.sort_values("snapshot").drop_duplicates([*content, "copy"], keep="last")
-    return (
-        kept.drop(columns="copy")
-        .sort_values(["code", "last_cum_date"], kind="stable")[list(columns)]
-        .reset_index(drop=True)
+    return table.sort_values(["snapshot", "code", "last_cum_date"], kind="stable").reset_index(
+        drop=True
     )
 
 

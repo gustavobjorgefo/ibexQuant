@@ -323,6 +323,7 @@ def _data_build_corporate_actions(args: argparse.Namespace) -> int:
     line("ex-sessions", summary.ex_sessions)
     print(f"conflicts: {summary.conflicts}")
     line("unresolved", summary.unresolved)
+    line("changes between snapshots", summary.changes or {"none": 0})
     snapshots = summary.inputs["snapshots"]
     names = ", ".join(str(name) for name in snapshots) if isinstance(snapshots, list) else ""
     print(f"snapshots: {names or 'none'}; FRE files: {summary.inputs['fre_files']}")

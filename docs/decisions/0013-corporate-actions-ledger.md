@@ -372,3 +372,100 @@ the jump, and whether and when it reaches a study of those indices from `--start
 warmup (defaults: `IBOV` and `IBXX`, 2018-01-01, 252 sessions). It calls
 `ibexQuant.data.quality.review_jumps(dataset, indices, start, warmup)`, which
 returns the same table. WO-0005's delivery report gives the result for the defaults.
+
+### 2026-12-22 — One event across issuer codes and snapshots (Accepted 2026-12-22, WO-0022)
+
+| Evidence | Where | Used by |
+|---|---|---|
+| B3 answers one event under two issuer codes of a chain: `COGU` and `GGBR` both list GGBR4's 20% bonus of 2024-04-18, and the ledger applied 1.44. Also `STED`/`FRAS` and `OSAO`/`PLAS`: 17 events of 5 ISINs besides that bonus, from groupings to dividends | Snapshot 2026-11-10, ledger of 2026-12-22 | H3.8 |
+| The merge compares whole rows, so an event whose amount, payment date or approval date changed between snapshots would be two events | `listed_companies._merge` | H3.8 |
+| A base date can move after the announcement (RCSL3 and RCSL4 grouping, moved to 2024-05-29) | Private configuration | H3.8 |
+| After the link `JSLG3` → `SIMH3` and the break of `JSLG3` on 2020-11-11 (0012), the code `JSLG` leads to two securities that trade on the same dates; 10 cash-history rows of the new `JSLG3` were dropped as `several ISINs` | Build of 2026-12-22 | H3.13 |
+| Recent and historical cash rows are united by amount, whatever their snapshot: a dividend that left the recent list and was corrected in the history would be applied at both amounts | `_union_by_count`, HQ review | H3.8 |
+| Monthly dividends repeat amount and approval date, and B3 returns partial answers: a real payment can look like the old date of the next one | HQ review | H3.8 |
+
+**H3.8 — Merging the `b3_listed` snapshots.** This replaces the last sentence of H3.8. The merge
+has two steps.
+
+*Within one snapshot.* An answer is what B3 returned for one issuer code (and, in the cash
+history, one trading name). Identical rows of one answer are distinct events, as before. In the
+tables that carry an ISIN (stock events, recent cash, subscriptions), the issuer code is not part
+of the event: the same row under two codes is one event, kept as many times as the answer that
+lists it most. The row keeps the code equal to the ISIN's issuer code (characters 3 to 6) when
+one of the answers has it, and the first in alphabetical order otherwise. The cash history has no
+ISIN; its codes are united after H3.13 gives one, as before.
+
+*Across snapshots.* Rows of one ISIN, data-com, event type and target ISIN are one **group**. Cash
+rows are grouped after H3.13 gives the history its ISINs, and the recent list and the history,
+under any code, are one list. For each group:
+
+- the newest snapshot that lists the group gives all its rows, from every table and code of that
+  snapshot; older versions are not used. Amount, approval date and number of installments are
+  therefore the latest. Within that snapshot, tables and codes that repeat each other are united
+  by count, as before;
+- the history has no payment date. When the newest rows lack it, it comes from the newest older
+  row of the group with the same amount and approval date;
+- a group whose content differs between the two latest snapshots that list it is reported as
+  `changed`. Only the fields both versions carry are compared;
+- a group that a newer snapshot no longer lists, in any table or code, is **missing** when a newer
+  answer of the same table and code still covers its date (its data-com is on or after the oldest
+  one in that answer). An empty answer, or a list that no longer goes back that far, reports
+  nothing, and the event stays in the ledger.
+
+*Missing groups.* A **substitute** is a group of the same ISIN that the newer snapshot lists and
+the last snapshot with the missing group did not, and that has either the same data-com with
+another type or target, or another data-com with the same approval date or the same amounts
+(within the tolerances of H3.8). The old group has its **own ex-session** when H3.3 matches it to an
+ex-session that the substitute does not match and that no other event explains. The first case
+that applies decides:
+
+| Case | Old group | Reported as |
+|---|---|---|
+| No substitute | applied | `missing`, `kept` |
+| Substitutes only on other data-coms, and the old group has its own ex-session | applied | `missing`, `kept`, with the substitute |
+| One substitute, on another data-com, with the same type, target, amounts and approval date; the approval date is filled; the match is one to one | not used; the new date holds | `moved`, `dropped` |
+| Any other substitute | status `review`: not applied, explains no ex-session | `missing`, `review`, with the substitute |
+
+The substitute is applied in every case. A missing event shows up as a move someone sees; an event
+applied twice is silent. The second case protects monthly dividends: when a partial answer omits
+a month already paid, COTAHIST shows that the payment happened. It does not cover a substitute on
+the same data-com, where the ex-session belongs to both. Since the cases read ex-sessions, they
+are decided in the ledger build, not in the snapshot reader.
+
+(Clarified 2026-12-22, on implementation: when the old group has an ex-session that the substitute
+does not match but another event explains, it is not a `moved` even if everything else agrees; it
+waits in `review`. A missing group does not count as another event that explains the ex-session of
+a second missing group; another source that reports the same type and amount confirms the old group
+and does not count either.)
+
+**H3.9 — Changes table.** `corporate_action_changes.parquet`: `table`, `change` (`changed`,
+`missing`, `moved`), `outcome` (`kept`, `dropped`, `review`; empty for `changed`), `isin`, `code`,
+`event_type`, `target_isin`, `last_cum_date`, `old_snapshot`, `new_snapshot`, `old_content` and
+`new_content` (JSON of the rows), and the substitute's `new_event_type`, `new_target_isin` and
+`new_last_cum_date`; one row per substitute. The build summary prints the counts by `change` and
+`outcome`. An event in `review` is closed with a `rejections:` entry when it was replaced, or with a
+manual event (H3.11) when it was real; a `kept` event found to be cancelled is also rejected.
+
+**H3.13 — More than one ISIN.** When a cash-history row resolves to more than one ISIN and exactly
+one has the row's issuer code in characters 3 to 6, that ISIN is used. Otherwise the row is
+reported and not used, as before.
+
+**Alternatives considered.**
+
+- **Matching changed rows one by one across snapshots.** Rejected: with two installments on one
+  data-com, nothing says which old row became which new one. Replacing the group needs no match.
+- **Dropping every missing event.** Rejected: B3's service returns empty and partial answers, and
+  most missing events have no substitute.
+- **Keeping a missing event beside its possible substitute.** Rejected (HQ review): it may apply one
+  event twice, and nothing would show it.
+- **Rejecting the repeated events in the overrides.** Rejected: a rejection marks every event of the
+  same ISIN, ex-date, type and source, so it removes both copies; and each new dividend would need
+  an entry.
+- **Not downloading the old codes.** Rejected: some issuers answer only under them (H3.10).
+
+**Consequences.** Factors change for the ISINs above. The manual `STOCK_BONUS` of GGBR3 and GGBR4
+(2024-04-17) becomes redundant and can stay: it agrees with the B3 event. The placement of CVM
+events (H3.14) is not changed here; a CVM event placed beside another source's event, as in SLCE3
+on 2023-05-05, is still closed by a rejection. `changed` compares only the two latest snapshots of
+a group, so with frequent snapshots a change leaves the report at the next one; the work order
+of the update routine (0022) handles this.

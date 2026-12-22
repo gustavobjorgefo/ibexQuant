@@ -21,6 +21,10 @@ Contract
 - Events are merged per ISIN, ex-session (or ex-date when unplaced) and type;
   the highest-priority source supplies the events, lower sources confirm them
   one to one by amount or are written as conflicts (H3.8).
+- The listed-company snapshots are merged first (``listed_snapshots``). An
+  event a newer snapshot stopped listing is kept, dropped for its new date, or
+  waits in ``review`` without explaining its ex-session (H3.8, amendment of
+  2026-12-22).
 - Same-asset share events of opposite direction on one ex-session are a
   conflict: none is applied, the events wait in ``review`` and the
   ex-session gets the status ``conflict`` until a rejection decides
@@ -67,9 +71,10 @@ from ibexQuant.data.reference.corporate_action_sources import (
     UNRESOLVED_COLUMNS,
     IsinLocator,
     Source,
+    amounts_agree,
     credited_events,
     fre_events,
-    listed_events,
+    listed_rows,
 )
 from ibexQuant.data.reference.errors import SecurityMasterNotBuiltError
 from ibexQuant.data.reference.event_types import CASH_TYPES, SHARE_TYPES, EventType
@@ -83,6 +88,11 @@ from ibexQuant.data.reference.ex_sessions import (
     match_by_distribution,
     match_by_ratio,
 )
+from ibexQuant.data.reference.listed_snapshots import (
+    answer_coverage,
+    merge_snapshots,
+    settle_missing,
+)
 from ibexQuant.data.reference.security_master import SecurityMaster, implied_factor
 from ibexQuant.data.store import DataStore
 from ibexQuant.data.store.atomic import replace_atomically
@@ -92,6 +102,7 @@ EVENTS_FILE: Final[str] = "corporate_actions.parquet"
 EX_SESSIONS_FILE: Final[str] = "ex_sessions.parquet"
 CONFLICTS_FILE: Final[str] = "corporate_action_conflicts.parquet"
 UNRESOLVED_FILE: Final[str] = "corporate_action_unresolved.parquet"
+CHANGES_FILE: Final[str] = "corporate_action_changes.parquet"
 SUMMARY_FILE: Final[str] = "corporate_actions.json"
 SUMMARY_SCHEMA_VERSION: Final[int] = 1
 
@@ -100,9 +111,6 @@ FRE_TOLERANCE: Final[float] = 0.1
 """FRE events go ex within this many days of approval, at this log distance at most (H3.14)."""
 JUMP_BAND: Final[tuple[float, float]] = (0.7, 1.4)
 """Open over previous close outside this band is a jump (H3.6)."""
-CASH_TOLERANCE: Final[float] = 0.005
-RATIO_TOLERANCE: Final[float] = 0.01
-"""Relative tolerances for matching amounts across sources (H3.8)."""
 
 EVENT_COLUMNS: Final[tuple[str, ...]] = (
     "event_id",
@@ -232,6 +240,8 @@ class LedgerSummary:
         disagree with the kept ones, and share events of opposite direction.
     unresolved : dict[str, int]
         Source rows that could not be placed on an ISIN, by reason.
+    changes : dict[str, int]
+        Rows of the changes table, by change and outcome.
     inputs : dict[str, object]
         Snapshots, credited files and file hashes used.
     built_at : str
@@ -243,6 +253,7 @@ class LedgerSummary:
     unexplained_by_year: dict[str, dict[str, int]]
     conflicts: int
     unresolved: dict[str, int]
+    changes: dict[str, int]
     inputs: dict[str, object] = field(default_factory=dict)
     built_at: str = ""
 
@@ -284,7 +295,9 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
     locator = IsinLocator(master)
 
     snapshots = snapshot_folders(store)
-    listed, unresolved_listed = listed_events(read_listed_companies(snapshots), locator)
+    answers = read_listed_companies(snapshots)
+    rows, unresolved_listed = listed_rows(answers, locator)
+    merged = merge_snapshots(rows, answer_coverage(answers))
     credited_paths = credited_files(store)
     credited = credited_events(read_earnings_credited(credited_paths))
     fre_paths = fre_files(store)
@@ -292,19 +305,30 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
     ex = ex_sessions_from_runs(runs)
     fre, unplaced_fre = _place_fre(fre, ex, calendar)
 
-    sources = [frame for frame in (overrides.events, listed, fre, credited) if not frame.empty]
+    sources = [
+        frame for frame in (overrides.events, merged.events, fre, credited) if not frame.empty
+    ]
     events = (
         pd.concat(sources, ignore_index=True)
         if sources
         else pd.DataFrame(columns=list(SOURCE_EVENT_COLUMNS))
-    )
+    ).reindex(columns=[*SOURCE_EVENT_COLUMNS, "group"])
     events = _place(events, runs, calendar)
-    events, conflicts = _merge_sources(events)
+    settled = settle_missing(merged.missing, events, _rejected(events, list(overrides.rejections)))
+    events = events[~events["group"].isin(settled.dropped)]
+    replaced = events["group"].isin(settled.review)
+    held = events[replaced].assign(confirmed_by="", held=True)
+    events, conflicts = _merge_sources(events[~replaced])
+    events = pd.concat(
+        [frame for frame in (events.assign(held=False), held) if not frame.empty]
+        or [events.assign(held=False)],
+        ignore_index=True,
+    )
     pending = list(overrides.rejections)
     events["rejected"] = _rejected(events, pending)
-    events["opposed"] = _opposite_directions(events[~events["rejected"]]).reindex(
-        events.index, fill_value=False
-    )
+    events["opposed"] = _opposite_directions(
+        events[~events["rejected"] & ~events["held"]]
+    ).reindex(events.index, fill_value=False)
     conflicts = pd.concat(
         [frame for frame in (conflicts, _direction_conflicts(events)) if not frame.empty]
         or [conflicts],
@@ -314,7 +338,7 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
     opposed = events[events["opposed"]]
     ex, inferred = _explain(
         ex,
-        events[~events["rejected"] & ~events["opposed"]],
+        events[~events["rejected"] & ~events["opposed"] & ~events["held"]],
         set(zip(opposed["isin"], opposed["ex_session"], strict=True)),
     )
     if not inferred.empty:
@@ -336,7 +360,9 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
         ignore_index=True,
     )
 
-    _write(store, events, ex, conflicts, unresolved)
+    changes = pd.concat([merged.changed, settled.changes], ignore_index=True)
+
+    _write(store, events, ex, conflicts, unresolved, changes)
     summary = LedgerSummary(
         events={
             "source": _counts(events["source"]),
@@ -347,6 +373,7 @@ def build_corporate_actions(store: DataStore, overrides: ActionOverrides) -> Led
         unexplained_by_year=_unexplained_by_year(ex),
         conflicts=len(conflicts),
         unresolved=_counts(unresolved["reason"]),
+        changes=_counts((changes["change"] + " " + changes["outcome"]).str.strip()),
         inputs={
             "snapshots": [folder.name for folder in snapshots],
             "credited_files": len(credited_paths),
@@ -474,13 +501,12 @@ def _merge_sources(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         )
         free = list(amounts)
         cash = name[2] in {kind.value for kind in CASH_TYPES}
-        tolerance = CASH_TOLERANCE if cash else RATIO_TOLERANCE
         for _, row in group.iterrows():
             match = next(
                 (
                     candidate
                     for candidate in free
-                    if _close(float(row["amount"]), amounts[candidate], tolerance)
+                    if amounts_agree(float(row["amount"]), amounts[candidate], cash)
                 ),
                 None,
             )
@@ -543,12 +569,6 @@ def _direction_conflicts(events: pd.DataFrame) -> pd.DataFrame:
             for _, row in opposed.iterrows()
         ]
     )
-
-
-def _close(value: float, reference: float, tolerance: float) -> bool:
-    if math.isnan(value) or math.isnan(reference):
-        return math.isnan(value) and math.isnan(reference)
-    return abs(value - reference) <= tolerance * max(abs(reference), 1e-12)
 
 
 # --- Overrides ---
@@ -660,7 +680,7 @@ def _explain(
 
 def _finish_events(events: pd.DataFrame, securities: SecurityMaster) -> pd.DataFrame:
     rejected = events["rejected"].fillna(False).astype(bool)
-    opposed = events["opposed"].fillna(False).astype(bool)
+    waiting = (events["opposed"].fillna(False) | events["held"].fillna(False)).astype(bool)
     events = events.reindex(columns=[*EVENT_COLUMNS, "anchor_date"]).copy()
     events["security_id"] = (
         securities.security_ids(events["isin"], events["anchor_date"]).fillna("").astype(str)
@@ -668,7 +688,7 @@ def _finish_events(events: pd.DataFrame, securities: SecurityMaster) -> pd.DataF
     events["status"] = np.select(
         [
             rejected,
-            opposed,
+            waiting,
             events["source"] == Source.INFERRED.value,
             events["placement"] == MatchOutcome.NO_EX_SESSION.value,
         ],
@@ -738,6 +758,7 @@ def _write(
     ex: pd.DataFrame,
     conflicts: pd.DataFrame,
     unresolved: pd.DataFrame,
+    changes: pd.DataFrame,
 ) -> None:
     folder = store.curated(*CURATED_PARTS)
     folder.mkdir(parents=True, exist_ok=True)
@@ -746,6 +767,7 @@ def _write(
         (EX_SESSIONS_FILE, ex),
         (CONFLICTS_FILE, conflicts),
         (UNRESOLVED_FILE, unresolved),
+        (CHANGES_FILE, changes),
     )
     for name, frame in tables:
         replace_atomically(folder / name, _parquet_writer(frame))

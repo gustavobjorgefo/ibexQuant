@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-import math
 import zipfile
 from pathlib import Path
 
@@ -26,7 +25,6 @@ from ibexQuant.data.reference.corporate_actions import (
     SUMMARY_FILE,
     UNRESOLVED_FILE,
     LedgerBuildError,
-    _close,
     build_corporate_actions,
 )
 from ibexQuant.data.reference.errors import SecurityMasterNotBuiltError
@@ -135,16 +133,6 @@ def test_a_base_without_ex_sessions_builds_an_empty_ledger(tmp_path: Path) -> No
 def test_no_bars_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(SecurityMasterNotBuiltError, match="bars_daily"):
         build_corporate_actions(DataStore.initialize(tmp_path / "data"), ActionOverrides.none())
-
-
-@pytest.mark.parametrize(
-    ("value", "reference", "expected"),
-    [(0.5001, 0.5, True), (0.51, 0.5, False), (math.nan, math.nan, True), (math.nan, 1.0, False)],
-)
-def test_amounts_match_within_a_relative_tolerance(
-    value: float, reference: float, expected: bool
-) -> None:
-    assert _close(value, reference, 0.005) is expected
 
 
 # --- Overrides ---
