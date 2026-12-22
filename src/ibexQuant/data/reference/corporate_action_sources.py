@@ -353,7 +353,11 @@ def _class_isins(history: pd.DataFrame, locator: IsinLocator) -> tuple[pd.Series
     )
     located = history[[*key, "snapshot"]].merge(places, on=key, how="left").set_axis(history.index)
     newest = located.groupby(key, dropna=False)["snapshot"].transform("max")
-    lost = located[located["found_isin"].isna() & (located["snapshot"] == newest)]
+    # The same history under two trading names is one history (H3.10): one report per row.
+    content = [name for name in history.columns if name != "answer"]
+    copy = history.groupby([*content, "answer"], dropna=False).cumcount()
+    repeated = history[content].assign(copy=copy).duplicated()
+    lost = located[located["found_isin"].isna() & (located["snapshot"] == newest) & ~repeated]
     code = lost["code"].astype(str)
     unresolved = pd.DataFrame(
         {

@@ -190,6 +190,13 @@ def test_cash_history_is_placed_by_class_and_date(locator: IsinLocator) -> None:
     ]
 
 
+def test_a_row_without_isin_is_reported_once_across_trading_names(locator: IsinLocator) -> None:
+    lost = history_row("PETR", "PNX", "2020-04-01", 0.5)
+    current, old = {**lost, "answer": ""}, {**lost, "answer": "PETROBRAS"}
+    _, unresolved = listed_events(listed(history=[current, current, old]), locator)
+    assert unresolved["key"].tolist() == ["PETR PNX"] * 2  # two installments, one history
+
+
 def test_two_codes_of_one_chain_count_a_history_once(locator: IsinLocator) -> None:
     events, _ = listed_events(
         listed(
